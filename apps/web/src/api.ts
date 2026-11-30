@@ -36,6 +36,10 @@ export async function api<T>(
   });
   if (!response.ok) {
     const result: unknown = await response.json().catch(() => null);
+    // Server mode: an expired or missing session sends the browser back to the login page.
+    if (response.status === 401 && result && typeof result === 'object' && 'login' in result && result.login === '/login') {
+      window.location.assign('/login');
+    }
     const message =
       result && typeof result === 'object' && 'error' in result && typeof result.error === 'string'
         ? result.error

@@ -13,4 +13,5 @@ export interface PlanningRequest {
   phase: 'preparing' | 'sent' | 'receiving' | 'finished';
   progressBytes: number;
   hasResult: boolean;
+  error?: string;
 }

@@ -1,7 +1,7 @@
 import { browserSession } from './browser-session.ts';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, request, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -95,33 +95,6 @@ async function history(ui:Client,after=0):Promise<WorkflowEvent[]> {
 async function apply(ui: Client, plan:unknown=spec) {
   expect((await ui.post('/api/spec/apply',{spec:plan,expectedRevision:0,approved:true})).status).toBe(200);
 }
-
-it('README 无账号示例从手工预览到主卡验收均可在空连接目录运行', async () => {
-  const example = JSON.parse(await readFile(new URL('../../../examples/first-workflow.json', import.meta.url), 'utf8'));
-  app = await startLocalServer(web, data);
-  const ui = await login(app);
-  expect(await (await ui.get('/api/catalog')).json()).toMatchObject({ connections: [], members: [], models: [] });
-  expect((await ui.post('/api/spec/preview', { spec: example })).status).toBe(200);
-  expect((await board(ui)).spec).toBeNull();
-  expect((await ui.post('/api/spec/apply', { spec: example, expectedRevision: 0 })).status).toBe(400);
-  await apply(ui, example);
-  const task = '/api/tasks/publish-title';
-  expect((await ui.post(task + '/run', { mode: 'simulation' })).status).toBe(200);
-  await vi.waitFor(async () => expect((await board(ui)).tasks[0].status).toBe('review'));
-  const { versions: [version], executions } = await board(ui);
-  expect(executions).toHaveLength(1);
-  expect(executions[0]).toMatchObject({ status: 'success', connection: 'mock-editor' });
-  expect(version.slotId).toBe('title-card');
-  expect(await (await ui.get('/api/versions/' + version.id)).json()).toMatchObject({ content: '模拟交付 · 发布标题卡' });
-  expect((await ui.post(task + '/control', { action: 'accept' })).status).toBe(400);
-  expect((await ui.post(task + '/control', { action: 'accept', expectedExecutionId: 'old' })).status).toBe(409);
-  expect((await ui.post(task + '/control', { action: 'accept', expectedExecutionId: executions[0].id })).status).toBe(200);
-  const expected = (await board(ui)).acceptanceCandidate!;
-  expect((await ui.post('/api/accept', {})).status).toBe(400);
-  expect((await ui.post('/api/accept', {expected: {...expected, versions: {}}})).status).toBe(409);
-  expect(await (await ui.post('/api/accept', { expected: (await board(ui)).acceptanceCandidate })).json()).toEqual({ snapshot: { 'title-card': version.id } });
-  expect(api.seen).toHaveLength(0);
-}, 30_000); // Includes cold OS permission checks, service startup and a complete browser session.
 
 it('同一模板两次新建使用独立实例；从归档修订时显示该计划自己的预算差异', async () => {
   app = await startLocalServer(web, data);

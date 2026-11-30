@@ -5,8 +5,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { CliDiagnosticError } from '@concordia/runtimes';
 import { z } from 'zod';
-import { demoSpec, meetingSpec, parallelSpec, reviewSpec, Scheduler } from '@concordia/core/workflow';
-import { runDemo } from '@concordia/core/demo';
+import { meetingSpec, parallelSpec, reviewSpec, Scheduler } from '@concordia/core/workflow';
 import { acceptanceSnapshotSchema, workflowSpecSchema } from '@concordia/protocol/workflow';
 import { openCatalog, worktreeLedgerExpected } from './ledger-presence.ts';
 import { initialWorkspace, openWorkspaceStore } from './workspace-storage.ts';
@@ -25,7 +24,8 @@ import { eventPage, historyQuery, streamHistory } from './event-history.ts';
 import { serveExecutionCosts } from './execution-cost.ts';
 import { protectPaidCalls } from './approval-route.ts';
 import { protectWorkspaceWrites } from './workspace-scope.ts';
-import { serveDelivery } from './delivery.ts';
+import { loadMasterKey, SecretStore } from './secrets.ts';
+import { serveAutoplan } from './autoplan.ts';
 
 const text = z.string().trim().min(1).max(8000);
 const approval = z.literal(true);
@@ -56,6 +56,10 @@ export async function registerApplication(app: FastifyInstance, path: string) {
   app.addHook('onClose', async () => lease.release());
   const db = openCatalog(directory);
   app.addHook('onClose', async () => db.close());
+  const masterKey = loadMasterKey(directory);
+  const secrets = new SecretStore(db, masterKey);
+  const unregisterSecrets = secrets.register();
+  app.addHook('onClose', async () => unregisterSecrets());
   const recovery = await startProcessRecovery(safeDataDirectory(directory, 'processes'));
   const assertRecovered = () => {
     if (recovery.report().unresolved.length) throw new Error('上次执行的进程尚待人工核对');
@@ -89,10 +93,7 @@ export async function registerApplication(app: FastifyInstance, path: string) {
       const board = scheduler.board();
       const shared = pausedPools(db);
       for (const pool of board.stoppedPools) {
-        if (
-          !shared.includes(pool) &&
-          board.agents.some((agent) => !agent.connection.startsWith('mock-') && agent.pool === pool)
-        ) {
+        if (!shared.includes(pool) && board.agents.some((agent) => agent.pool === pool)) {
           scheduler.resumePool(pool);
         }
       }
@@ -150,6 +151,7 @@ export async function registerApplication(app: FastifyInstance, path: string) {
     isRunning: (f) => current.worker.editingBlocked(f),
     runningCount: (f) => current.worker.count(f),
     assertCanExecute: assertRecovered,
+    secrets,
   });
   serveWorktrees(app, trees, assertRecovered, () =>
     current.scheduler.board().spec ? current.worker.treeScope() : undefined,
@@ -158,7 +160,6 @@ export async function registerApplication(app: FastifyInstance, path: string) {
   registerGovernance(app, db, () => current.id);
   serveAuditExport(app, () => current.scheduler.board());
   serveExecutionCosts(app, () => current.scheduler.board().executions);
-  const delivery = serveDelivery(app, directory, assertRecovered);
 
   function switchBoard(id: string, newName?: string) {
     if (current.id === id) return;
@@ -186,7 +187,6 @@ export async function registerApplication(app: FastifyInstance, path: string) {
   function checkedSpec(raw: unknown) {
     const spec = workflowSpecSchema.parse(raw);
     for (const agent of spec.agents) {
-      if (agent.connection.startsWith('mock-')) continue;
       const selected = resolveMember(db, agent.id);
       if (selected.connection.id !== agent.connection) throw new Error('计划与成员当前连接不匹配');
       // Pool identity and concurrency are user-owned. A generated plan may only lower a limit.
@@ -210,7 +210,6 @@ export async function registerApplication(app: FastifyInstance, path: string) {
     if (!empty.safeParse(req.body).success) return reply.code(400).send();
     return recovery.recheck();
   });
-  app.get('/api/templates/demo', async () => demoSpec());
   app.get('/api/tasks/:id/progress', async (req, reply) => {
     try {
       return current.scheduler.readProgress(z.object({ id: identifier }).parse(req.params).id);
@@ -334,10 +333,6 @@ export async function registerApplication(app: FastifyInstance, path: string) {
       if (current.worker.occupied()) throw new Error('请先停止当前运行');
       if (JSON.stringify(checkedSpec(spec)) !== JSON.stringify(spec)) throw new Error('成员配置已改变，请重新核对计划');
     }));
-  post('/api/demo/run', empty, () => {
-    if (current.worker.occupied()) throw new Error('请先停止当前运行');
-    return runDemo(current.scheduler);
-  });
   post('/api/tasks/:id/inspect', z.strictObject({
     confirmUnmanaged: z.boolean().optional(), projectId: identifier.optional(), treeId: z.uuid().optional(),
   }).refine(x => Boolean(x.projectId) === Boolean(x.treeId)), (input, p) => {
@@ -376,7 +371,7 @@ export async function registerApplication(app: FastifyInstance, path: string) {
   post('/api/stop', empty, async () => {
     current.worker.stop();
     cancelCatalogProbes(db);
-    await Promise.all([current.worker.drain(), trees.cancelAll(), delivery.stop()]);
+    await Promise.all([current.worker.drain(), trees.cancelAll()]);
     return { ok: true };
   });
   post('/api/pools/:id/resume', empty, (_, p) => {
@@ -442,4 +437,12 @@ export async function registerApplication(app: FastifyInstance, path: string) {
     });
     return reply.code(result.status).send(result.body);
   });
+  serveAutoplan(app, {
+    db,
+    current: () => current,
+    assertRecovered,
+    checkedSpec,
+    rejected,
+  });
+  return { directory, masterKey };
 }

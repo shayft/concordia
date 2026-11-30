@@ -1406,6 +1406,9 @@ pre.diff {
 .meter.danger > span {
   background: var(--red);
 }
+.meter.ok > span {
+  background: var(--green);
+}
 .meter.unbounded {
   background: repeating-linear-gradient(
     -45deg,
@@ -2830,6 +2833,211 @@ details.change[open] > summary {
   border-top: 1px solid var(--border);
 }
 .pager:empty {
+  display: none;
+}
+
+/* ───────────── New request (prompt-first planning) ───────────── */
+.composer {
+  padding: 16px;
+}
+.composer textarea {
+  width: 100%;
+  min-height: 132px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  font-size: 15px;
+  line-height: 1.65;
+  resize: vertical;
+}
+.examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.example {
+  max-width: 100%;
+  min-height: 0;
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 450;
+  text-align: left;
+  white-space: normal;
+}
+.example:hover {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.composer-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-top: 14px;
+}
+.composer-bar .spacer {
+  flex: 1;
+}
+.planning-live {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.planning-live > div {
+  flex: 1;
+  min-width: 0;
+}
+.planning-live p {
+  margin: 2px 0 0;
+  font-size: 13px;
+}
+.plan-draft .panel-head h2 {
+  font-size: 18px;
+}
+.draft-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 22px 0 10px;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+.draft-heading .icon {
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+.team-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+}
+.team-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+}
+.team-card > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.team-card strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.team-card p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.team-card .chip {
+  justify-self: start;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.task-plan {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: plan;
+}
+.task-plan li {
+  position: relative;
+  padding: 12px 14px 12px 46px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  counter-increment: plan;
+}
+.task-plan li::before {
+  content: counter(plan);
+  position: absolute;
+  top: 12px;
+  left: 14px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: 700;
+}
+.task-plan-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.task-plan li > p {
+  margin: 6px 0 0;
+  color: var(--text-2);
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+.task-plan .flow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+.task-plan .flow span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.task-plan .flow .start {
+  color: var(--green-fg);
+}
+.task-plan .flow .icon {
+  width: 13px;
+  height: 13px;
+}
+.notice.autopilot {
+  align-items: center;
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.chip.warn {
+  border-color: color-mix(in srgb, var(--amber) 35%, var(--border));
+  background: var(--amber-soft);
+  color: var(--amber-fg);
+}
+.check.wide-field {
+  grid-column: 1 / -1;
+}
+.login-card {
+  justify-items: stretch;
+  text-align: left;
+}
+.login-card .logo,
+.login-card h1 {
+  justify-self: center;
+}
+.login-card h1 {
+  margin: 0;
+  font-size: 20px;
+}
+.login-card .help:empty {
   display: none;
 }
 

@@ -16,7 +16,7 @@ class RetentionError extends Error {}
 function fail(message: string): never { throw new RetentionError(message); }
 const isDigest = /^[a-f0-9]{64}$/;
 const day = 86_400_000;
-const lastReviewedMigration = 10;
+const lastReviewedMigration = 11;
 const stat = (file: string) => lstatSync(file, { bigint: true });
 const fileIdentity = (file: string) => {
   const s = stat(file);
@@ -29,7 +29,7 @@ const boardName = 'workspace.sqlite';
 const sqliteEntries = (name: string) => ['', '-wal', '-shm', '-journal'].map(suffix => name + suffix);
 const boardLayout = new Set(['objects', ...sqliteEntries(boardName)]);
 const applicationLayout = new Set([
-  'boards', 'objects', 'worktrees', 'assignee-delivery', 'cli-work', 'processes',
+  'boards', 'objects', 'worktrees', 'assignee-delivery', 'cli-work', 'processes', 'secret.key',
   ...sqliteEntries(catalogName), ...sqliteEntries('server-lock.sqlite'), ...sqliteEntries('worktrees.sqlite'),
 ]);
 

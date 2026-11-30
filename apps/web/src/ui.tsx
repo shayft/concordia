@@ -134,9 +134,15 @@ export function Field({
 }
 
 /** A labelled quantity, optionally against a limit, drawn as a thin bar. */
-export function Meter({ value, max, tone }: { value: number; max?: number | null; tone?: 'warn' | 'danger' }) {
+export function Meter({ value, max, tone, progress }: {
+  value: number;
+  max?: number | null;
+  tone?: 'warn' | 'danger';
+  /** Completion rather than consumption: full is good news, not an overrun. */
+  progress?: boolean;
+}) {
   const ratio = max ? Math.min(1, value / max) : 0;
-  const level = tone ?? (ratio >= 1 ? 'danger' : ratio >= 0.8 ? 'warn' : undefined);
+  const level = progress ? (ratio >= 1 ? 'ok' : undefined) : tone ?? (ratio >= 1 ? 'danger' : ratio >= 0.8 ? 'warn' : undefined);
   return (
     <span className={'meter' + (level ? ' ' + level : '') + (max ? '' : ' unbounded')} aria-hidden="true">
       <span style={{ width: (max ? Math.max(ratio * 100, value > 0 ? 3 : 0) : 0) + '%' }} />

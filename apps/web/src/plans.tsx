@@ -10,7 +10,6 @@ import { Field, Notice, PageHeader } from './ui.tsx';
 import { Icon } from './icons.tsx';
 
 const sourceHints: Record<string, string> = {
-  demo: '载入固定示范工作流，用于熟悉流程，不调用模型。',
   meeting: '按发言顺序组织成员会议，首位成员负责总结。',
   parallel: '多名成员并行处理同一目标，首位成员比较结果。',
   review: '首位成员产出成果，其余成员负责审查。',
@@ -59,7 +58,7 @@ function ShowChange({ title, before, after }: { title: string; before: unknown; 
 }
 export function PlansPage({ openBoard, workspace }: { openBoard: () => void; workspace?: string }) {
   const catalog = useResource<Catalog>('catalog');
-  const [source, setSource] = useState('demo');
+  const [source, setSource] = useState('lead');
   const plans = useResource<{id:string; title:string; active:boolean}[]>('plans');
   const [revisionOf, setRevisionOf] = useState('');
   const saved = usePlanDraft(workspace);
@@ -109,8 +108,6 @@ export function PlansPage({ openBoard, workspace }: { openBoard: () => void; wor
       const spec =
         source === 'revise'
           ? await api<WorkflowSpec>('plans/' + encodeURIComponent(revisionOf) + '/spec')
-          : source === 'demo'
-          ? await api<WorkflowSpec>('templates/demo')
           : await api<WorkflowSpec>('templates/' + source, 'POST', { goal, members });
       if (revision !== draftRevision.current) return;
       edit(JSON.stringify(spec, null, 2));
@@ -119,7 +116,7 @@ export function PlansPage({ openBoard, workspace }: { openBoard: () => void; wor
   const draftState = saved.view.status;
   return (
     <>
-      <PageHeader title="计划与审批" eyebrow="协作" description="检查目标、输入依赖和调用预算，再把计划应用到任务板。" />
+      <PageHeader title="计划与审批" eyebrow="高级" description="用已有岗位手工组织计划、编辑 spec 并逐项批准。只想交代需求的话，用「新需求」即可。" />
       <ol className="stepper" aria-label="计划流程">
         <li className={draft.trim() ? 'done' : 'active'}>
           <span aria-hidden="true">1</span>生成草案
@@ -152,7 +149,6 @@ export function PlansPage({ openBoard, workspace }: { openBoard: () => void; wor
                 invalidatePreview();
               }}
             >
-              <option value="demo">固定示范 · 按负责人筛选</option>
               <option value="meeting">成员会议</option>
               <option value="parallel">并行比较</option>
               <option value="review">成员审查</option>

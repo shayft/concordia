@@ -7,13 +7,13 @@ import { ContentStore } from '@concordia/store/content';
 type Row = {
   id: string; member: string; selected_ids: string; status: PlanningRequest['status'];
   started: number; finished: number | null; phase: PlanningRequest['phase']; progress_bytes: number;
-  result_ref: string | null; request_hash: string | null;
+  result_ref: string | null; request_hash: string | null; error: string | null;
 };
-const fields = 'id,member,selected_ids,status,started,finished,phase,progress_bytes,result_ref,request_hash';
+const fields = 'id,member,selected_ids,status,started,finished,phase,progress_bytes,result_ref,request_hash,error';
 function summary(row: Row): PlanningRequest {
   return { id: row.id, member: row.member, memberIds: JSON.parse(row.selected_ids), started: row.started,
     finished: row.finished, phase: row.phase, progressBytes: row.progress_bytes, status: row.status,
-    hasResult: row.status === 'proposed' && row.result_ref !== null };
+    hasResult: row.status === 'proposed' && row.result_ref !== null, ...(row.error && { error: row.error }) };
 }
 
 /** The catalog owns request status; the workspace's private object directory owns generated text. */
@@ -63,14 +63,21 @@ export class PlanningRequests {
   progress(id: string, bytes: number) {
     this.db.prepare("UPDATE plan_requests SET phase='receiving', progress_bytes=? WHERE workspace=? AND id=? AND status='running'").run(bytes, this.workspace, id);
   }
-  finish(id: string, status: Exclude<PlanningRequest['status'], 'running'>, bytes: number, spec?: WorkflowSpec) {
-    const ref = spec ? this.objects.put(JSON.stringify(spec)) : null;
-    this.db.prepare("UPDATE plan_requests SET status=?,finished=?,phase='finished',progress_bytes=?,result_ref=? WHERE workspace=? AND id=? AND status='running'")
-      .run(status, Date.now(), bytes, ref, this.workspace, id);
+  finish(id: string, status: Exclude<PlanningRequest['status'], 'running'>, bytes: number, result?: WorkflowSpec | object, error?: string) {
+    const ref = result ? this.objects.put(JSON.stringify(result)) : null;
+    this.db.prepare("UPDATE plan_requests SET status=?,finished=?,phase='finished',progress_bytes=?,result_ref=?,error=? WHERE workspace=? AND id=? AND status='running'")
+      .run(status, Date.now(), bytes, ref, error ?? null, this.workspace, id);
+  }
+  /** The stored document as written, for prompt-first plans that carry their own team. */
+  draft(id: string): unknown {
+    const row = this.row(id);
+    if (row.status !== 'proposed' || !row.result_ref) throw new Error('此规划没有可用的方案');
+    return JSON.parse(this.objects.get(row.result_ref));
   }
   result(id: string) {
-    const row = this.row(id);
-    if (row.status !== 'proposed' || !row.result_ref) throw new Error('此规划没有可载入的草案');
-    return workflowSpecSchema.parse(JSON.parse(this.objects.get(row.result_ref)));
+    const document = this.draft(id) as Record<string, unknown>;
+    if (document && typeof document === 'object' && 'team' in document)
+      throw new Error('这份方案由新需求页面生成，请在那里开始执行');
+    return workflowSpecSchema.parse(document);
   }
 }

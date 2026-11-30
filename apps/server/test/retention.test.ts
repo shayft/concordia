@@ -13,6 +13,7 @@ import { acquireDataDirectory } from '../src/data-directory.ts';
 import { workspaceRetention } from '../src/retention.ts';
 import { startLocalServer } from '../src/local-server.ts';
 import { browserSession } from './browser-session.ts';
+import { acceptedDelivery, fakeGateway } from './fake-team.ts';
 
 let root: string, boardDir: string, otherDir: string, files: ContentStore;
 const state = (ref: string) => ({ ...emptyState(), plans: [ref] });
@@ -193,21 +194,21 @@ it('按原有迁移识别第八版工作区，旧版本数据与目录库分开�
   finally { verified.close(); }
 }, 60_000);
 
-it('服务模拟交付停机后能回收孤儿，重启后保有完整交付快照', async () => {
+it('服务交付停机后能回收孤儿，重启后保有完整交付快照', async () => {
   const data = privateTemporaryDirectory(root, 'app-');
   const web = safeDataDirectory(root, 'web');
   mkdirSync(join(web, 'assets'));
   writeFileSync(join(web, 'index.html'), '<title>Concordia</title>');
   const first = await startLocalServer(web, data);
+  const gateway = await fakeGateway();
   let delivered: unknown;
   try {
     const client = await browserSession(new URL(first.launchUrl));
-    const demo = await client.post('/api/demo/run', {});
-    expect(demo.status).toBe(200);
-    delivered = (await demo.json()).acceptedSnapshot;
+    await acceptedDelivery(client, gateway.baseUrl);
+    delivered = (await (await client.get('/api/board')).json()).acceptedSnapshot;
     expect(delivered).toBeTruthy();
     expect(() => workspaceRetention({ dataDir: data, workspace: 'default' })).toThrow();
-  } finally { await first.close(); }
+  } finally { await first.close(); await gateway.close(); }
   const board = join(data, 'boards', 'default');
   const expired = new ContentStore(board).put('这段过期草稿没有发布');
   const then = new Date(Date.now() - 180 * 86_400_000);

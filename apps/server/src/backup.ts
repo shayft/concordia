@@ -10,7 +10,7 @@ import { catalogRecovery, LedgerRecoveryError, rehearsalRecovery, worktreeRecove
 import { verifyBackupReferences } from './backup-integrity.ts';
 import { BackupManifestError, readBackupManifest, verifyBackupManifest, writeBackupManifest } from './backup-manifest.ts';
 
-const applicationRoots = new Set(['catalog.sqlite', 'worktrees.sqlite', 'objects', 'boards', 'worktrees', 'assignee-delivery']);
+const applicationRoots = new Set(['catalog.sqlite', 'worktrees.sqlite', 'objects', 'boards', 'worktrees', 'assignee-delivery', 'secret.key']);
 const dbFile = /^(?:catalog\.sqlite|worktrees\.sqlite|boards\/[^/]+\/workspace\.sqlite|assignee-delivery\/(?:delivery|worktrees)\.sqlite)$/u;
 const sidecar = /-(?:shm|wal|journal)$/u;
 const privatePath = /(?:^|[\\/])\.(?:claude|codex)(?:[\\/]|$)/iu;

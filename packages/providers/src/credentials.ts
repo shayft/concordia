@@ -1,15 +1,32 @@
 const service = 'Concordia';
 const namespace = 'keychain:';
 
+const keychainPattern = /^keychain:[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/u;
+const environmentPattern = /^env:[A-Za-z_][A-Za-z0-9_]{0,127}$/u;
+const secretPattern = /^secret:[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/u;
+
+/**
+ * Three reference forms, none of which embeds the secret itself:
+ * - `keychain:<id>`: the OS credential store of the account running the server;
+ * - `env:<NAME>`: an environment variable of the server process (containers);
+ * - `secret:<id>`: a key entered in the web UI, encrypted in the data directory.
+ */
 export function isCredentialReference(value: string): boolean {
-  return /^keychain:[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/u.test(value);
+  return keychainPattern.test(value) || environmentPattern.test(value) || secretPattern.test(value);
 }
 
 /** Only these messages may leave the backend. Native errors can contain private data. */
 export class CredentialError extends Error {}
 
+export type SecretResolver = (id: string) => string | undefined;
+let secretResolver: SecretResolver | undefined;
+/** The server registers its encrypted store here once the data directory is open. */
+export function setSecretResolver(resolver: SecretResolver | undefined) {
+  secretResolver = resolver;
+}
+
 function account(reference: string): string {
-  if (!isCredentialReference(reference)) {
+  if (!keychainPattern.test(reference)) {
     throw new CredentialError('凭据引用格式无效。请使用 keychain:连接标识。');
   }
   return reference.slice(namespace.length);
@@ -30,8 +47,20 @@ function checkCancelled(signal?: AbortSignal): void {
 }
 
 export async function readCredential(reference: string, signal?: AbortSignal): Promise<string> {
-  const id = account(reference);
   checkCancelled(signal);
+  if (environmentPattern.test(reference)) {
+    const value = process.env[reference.slice('env:'.length)];
+    if (!value) throw new CredentialError('服务进程的环境变量中没有这个密钥。');
+    return value;
+  }
+  if (secretPattern.test(reference)) {
+    let value: string | undefined;
+    try { value = secretResolver?.(reference.slice('secret:'.length)); }
+    catch { throw new CredentialError('无法解密已保存的密钥。请检查数据目录的主密钥。'); }
+    if (!value) throw new CredentialError('此连接还没有保存密钥。请在连接设置中填写。');
+    return value;
+  }
+  const id = account(reference);
   let value: string | null;
   try {
     const entry = await openEntry(id);

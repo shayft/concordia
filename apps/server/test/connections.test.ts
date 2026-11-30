@@ -1,4 +1,6 @@
 import { mkdtemp, rm } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { SecretStore } from '../src/secrets.ts';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -113,13 +115,19 @@ describe('连接、独立模型、岗位与额度池', () => {
     expect((await del('members/test')).statusCode).toBe(409);
   });
 
-  it('保留模拟命名空间；旧连接可列出、删除，不能实跑或误充模拟成员', async () => {
-    const legacy = { ...gateway, id: 'mock-old' };
-    expect((await post('connections', legacy)).statusCode).toBe(400);
-    db.prepare('INSERT INTO connections(id,document) VALUES (?,?)').run(legacy.id, JSON.stringify(legacy));
-    expect(getCatalog(db).connections[0].id).toBe(legacy.id);
-    expect((await post('connections/mock-old/test', {approved:true})).statusCode).toBe(409);
-    expect((await del('connections/mock-old')).statusCode).toBe(204);
+  it('网页保存的 API Key 只返回提示，读取时解密；CLI 连接拒绝写入密钥', async () => {
+    const store = new SecretStore(db, randomBytes(32));
+    const unregister = store.register();
+    try {
+      await post('connections', gateway);
+      expect(store.hints()).toEqual({});
+      store.set('gateway', 'sk-web-entered-0001');
+      expect(store.hints().gateway.hint).toBe('…0001');
+      expect(JSON.stringify(db.prepare('SELECT * FROM secrets').all())).not.toContain('sk-web-entered');
+      expect(store.get('gateway')).toBe('sk-web-entered-0001');
+      expect(() => new SecretStore(db, randomBytes(32)).get('gateway')).toThrow();
+      expect(() => store.set('gateway', 'has space')).toThrow('可见 ASCII');
+    } finally { unregister(); }
   });
 
   it('全局停止能取消健康检查；恢复未核对时不发送请求', async () => {

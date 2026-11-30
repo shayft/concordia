@@ -50,7 +50,6 @@ export function protectPaidCalls(app: FastifyInstance, db: DatabaseSync, workspa
       if (selection.purpose === 'task' && !target) throw new Error();
       const agents = target ? board.agents.filter((a) => a.id === target.owner) : board.agents;
       for (const agent of agents) {
-        if (agent.connection.startsWith('mock-')) continue;
         const selected = resolveMember(db, agent.id);
         if (selected.connection.id !== agent.connection) throw new Error();
         bindings.push(selected);
@@ -105,9 +104,7 @@ export function protectPaidCalls(app: FastifyInstance, db: DatabaseSync, workspa
       workspace: current.id, generation: current.generation, plan: board.spec?.id, revision: board.revision,
       selection, bindings, roster, limits, agents: board.agents.map((a) => [a.id, a.role]),
     })).digest('hex');
-    return { stamp, routes: route, roster, policy, revision: board.revision,
-      simulated: selection.purpose === 'dispatch' ? board.agents.filter((a) => a.connection.startsWith('mock-')).map((a) => a.name) : [],
-    };
+    return { stamp, routes: route, roster, policy, revision: board.revision };
   }
   app.get('/api/approval-route', async (request, reply) => {
     try { return preview(querySchema.parse(request.query)); }

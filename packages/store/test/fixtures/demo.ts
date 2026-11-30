@@ -1,4 +1,4 @@
-import { demoSpec, Scheduler } from './workflow.ts';
+import { demoSpec, Scheduler } from '@concordia/core/workflow';
 
 /** Deterministic delivery rehearsal. The simulator never obtains runtime or credential dependencies. */
 export function runDemo(scheduler: Scheduler) {

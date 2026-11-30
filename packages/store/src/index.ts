@@ -16,6 +16,7 @@ const migrations = [
   { version: 8, name: '008-plan-draft.sql' },
   { version: 9, name: '009-plan-requests.sql' },
   { version: 10, name: '010-governance.sql' },
+  { version: 11, name: '011-secrets.sql' },
 ] as const;
 
 export function identifyStore(db: DatabaseSync): number {

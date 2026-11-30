@@ -12,7 +12,7 @@ import {
   type Version,
   type Question,
 } from '@concordia/core/workflow';
-import { runDemo } from '@concordia/core/demo';
+import { runDemo } from './fixtures/demo.ts';
 import { openStore } from '../src/index.ts';
 import { WorkflowStore } from '../src/workflow.ts';
 

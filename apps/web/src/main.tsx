@@ -8,11 +8,13 @@ import { PlansPage } from './plans.tsx';
 import { BudgetsPage } from './budgets.tsx';
 import { HistoryPage } from './history.tsx';
 import { WorktreesPage } from './worktrees.tsx';
+import { AutoplanPage } from './autoplan.tsx';
 import { Icon, Logo, type IconName } from './icons.tsx';
 import { Field, Modal, Notice } from './ui.tsx';
 import './style.css';
 
 const pages: Record<string, [IconName, string, string]> = {
+  start: ['sparkle', '新需求', '协作'],
   connections: ['plug', '连接与成员', '配置'],
   board: ['board', '协作任务板', '协作'],
   plans: ['plan', '计划与审批', '协作'],
@@ -21,15 +23,19 @@ const pages: Record<string, [IconName, string, string]> = {
   history: ['activity', '活动记录', '治理'],
 };
 type Page = keyof typeof pages;
-const groups = ['配置', '协作', '治理'];
+const groups = ['协作', '配置', '治理'];
 function current(): Page {
   const key = location.hash.slice(1);
-  return Object.hasOwn(pages, key) ? (key as Page) : 'connections';
+  return Object.hasOwn(pages, key) ? (key as Page) : 'start';
 }
 function Workspace({ data, refresh }: { data?: WorkspaceList; refresh: () => Promise<void> }) {
   const [page, setPage] = useState<Page>(current);
   const [online, setOnline] = useState(false);
   const [events, setEvents] = useState(0);
+  const [server, setServer] = useState(false);
+  useEffect(() => {
+    api<{ mode: string }>('server').then((info) => setServer(info.mode === 'server'), () => setServer(false));
+  }, []);
   const content = useRef<HTMLElement>(null);
   const previousPage = useRef(page);
   function focusContent() {
@@ -87,7 +93,7 @@ function Workspace({ data, refresh }: { data?: WorkspaceList; refresh: () => Pro
         跳到当前页面内容
       </a>
       <aside className="sidebar">
-        <a className="brand" href="#connections">
+        <a className="brand" href="#start">
           <Logo />
           <span className="brand-name">Concordia</span>
         </a>
@@ -124,19 +130,50 @@ function Workspace({ data, refresh }: { data?: WorkspaceList; refresh: () => Pro
             </span>
             <strong>{pages[page][1]}</strong>
           </div>
-          <span className="topbar-meta">
-            <Icon name="shield" />
-            仅限本机访问
-          </span>
+          {server ? (
+            <span className="topbar-meta">
+              <Icon name="shield" />
+              服务器模式
+              <button
+                className="text-button"
+                onClick={() => {
+                  void fetch('/logout', { method: 'POST', credentials: 'same-origin' }).finally(() => {
+                    try { window.localStorage.removeItem('concordia.session'); } catch { /* ignore */ }
+                    window.location.assign('/login');
+                  });
+                }}
+              >
+                退出登录
+              </button>
+            </span>
+          ) : (
+            <span className="topbar-meta">
+              <Icon name="shield" />
+              仅限本机访问
+            </span>
+          )}
         </div>
         <section ref={content} id="workspace-content" className="content" aria-label={pages[page][1]}>
-          {page === 'connections' ? (
+          {page === 'start' ? (
+            <AutoplanPage
+              workspace={data?.active}
+              openBoard={() => {
+                location.hash = 'board';
+              }}
+              openConnections={() => {
+                location.hash = 'connections';
+              }}
+            />
+          ) : page === 'connections' ? (
             <CatalogPage />
           ) : page === 'board' ? (
             <BoardPage
               events={events}
               openPlans={() => {
                 location.hash = 'plans';
+              }}
+              openStart={() => {
+                location.hash = 'start';
               }}
             />
           ) : page === 'plans' ? (

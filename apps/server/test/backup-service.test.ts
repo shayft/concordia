@@ -1,3 +1,4 @@
+import { acceptedDelivery, fakeGateway } from './fake-team.ts';
 import { browserSession } from './browser-session.ts';
 import { execFile, fork } from 'node:child_process';
 import { once } from 'node:events';
@@ -125,12 +126,15 @@ it(
       service = await launch(web, source, scratch);
       const before = await session(service.url);
       const { active } = await before.json<{ active: string }>('/api/workspaces', { name: '备份演练工作区' });
-      await before.json('/api/demo/run', {});
+      const gateway = await fakeGateway();
+      try {
+        await acceptedDelivery({ get: path => before.request(path), post: (path, body) => before.request(path, body) }, gateway.baseUrl);
+      } finally { await gateway.close(); }
       const board = await before.json<State>('/api/board');
       expect(board.acceptance?.integration).toBeTruthy();
       const version = board.acceptance!.integration;
       const artifact = await before.json<{ content: string }>('/api/versions/' + version);
-      expect(artifact.content).toContain('模拟');
+      expect(artifact.content).toContain('交付');
       const events = await before.json<WorkflowEvent[]>('/api/history');
       expect(events.at(-1)?.type).toBe('plan.accepted');
       await before.json('/api/worktrees/projects', {

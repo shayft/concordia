@@ -8,6 +8,7 @@ import { openStore } from '@concordia/store';
 import { WorkflowStore } from '@concordia/store/workflow';
 import { browserSession } from './browser-session.ts';
 import { startLocalServer } from '../src/local-server.ts';
+import { seedTeam } from './fake-team.ts';
 
 it('负责人提议先排队，重启后仍能按所见快照分别批准和拒绝，重复提交只应用一次', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'concordia-proposals-')), data = join(dir,'data');
@@ -16,6 +17,9 @@ it('负责人提议先排队，重启后仍能按所见快照分别批准和拒�
   let app: Awaited<ReturnType<typeof startLocalServer>> | undefined;
   try {
     app = await startLocalServer(dir, data);
+    const seeding = await browserSession(new URL(app.launchUrl));
+    await seedTeam(seeding, 'https://gateway.invalid/v1', ['lead'], 'gwl');
+    await seedTeam(seeding, 'https://gateway.invalid/v1', ['member'], 'gwm');
     await app.close(); app = undefined;
     const db = openStore(join(data,'boards','default','workspace.sqlite'));
     const create = { type:'create_task', taskId:'new', description:'新增交付'.repeat(150), assignee:'member' };
@@ -24,8 +28,9 @@ it('负责人提议先排队，重启后仍能按所见快照分别批准和拒�
     try {
       const storage = new WorkflowStore(db), scheduler = new Scheduler({storage, now:Date.now, nextId:randomUUID});
       scheduler.apply({id:'workflow', title:'分工', goal:'审查分工', acceptance:['完成'],
-        agents:[{id:'lead', role:'lead', name:'负责人', connection:'mock-lead'},
-          {id:'member', name:'成员', connection:'mock-member'}],
+        agents:[{id:'lead', role:'lead', name:'负责人', connection:'gwl', pool:'connection:gwl'},
+          {id:'member', name:'成员', connection:'gwm', pool:'connection:gwm'}],
+        poolLimits:{'connection:gwl':1,'connection:gwm':1},
         tasks:[{id:'plan',title:'规划',owner:'lead'},{id:'target',title:'交付',owner:'member'}]});
       const job = scheduler.claim('plan'), target = scheduler.claim('target');
       createId = (scheduler.act(job.id, create, 'first') as {proposalId:string}).proposalId;

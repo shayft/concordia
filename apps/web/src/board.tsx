@@ -103,16 +103,13 @@ function TaskDetails({
     control = useAction();
   const agent = board.agents.find((a) => a.id === task.owner);
   const member = catalog.data?.members.find((m) => m.id === task.owner);
-  const connection = !agent?.connection.startsWith('mock-')
-    ? catalog.data?.connections.find((c) => c.id === (member?.connectionId ?? agent?.connection))
-    : undefined;
-  const simulation = agent?.connection.startsWith('mock-');
+  const connection = catalog.data?.connections.find((c) => c.id === (member?.connectionId ?? agent?.connection));
   const isCli = connection?.kind === 'claude' || connection?.kind === 'codex';
   const eligibleTrees = work.data?.trees.filter((t) =>
     t.scope === work.data?.activeScope && t.taskId === task.id && t.kind === 'member' && t.status === 'ready'
   ) ?? [];
   const tree = eligibleTrees.find((t) => t.id === treeId);
-  const approval = useApproval(!simulation && connection && task.status === 'ready' ? {
+  const approval = useApproval(connection && task.status === 'ready' ? {
     purpose: 'task', id: task.id, maxCalls: String(isCli ? 1 : maxCalls), treeId: tree?.id, projectId: tree?.projectId,
   } : undefined);
   const needsUnmanaged = connection?.kind === 'claude';
@@ -210,7 +207,7 @@ function TaskDetails({
             执行授权
           </h3>
           <div className="form-grid">
-            {!isCli && !simulation && (
+            {!isCli && (
               <Field name="maxCalls" label="本次 API 请求次数上限">
                 <input
                   id="maxCalls"
@@ -222,7 +219,7 @@ function TaskDetails({
                 />
               </Field>
             )}
-            {!simulation && (
+            {(
               <Field name="treeId" label="工作树">
                 <select
                   id="treeId"
@@ -277,20 +274,8 @@ function TaskDetails({
               {inspection && <InspectionPanel result={inspection} />}
             </>
           )}
-          {!simulation && <ApprovalDetails approval={approval}/>}
+          <ApprovalDetails approval={approval}/>
           <div className="toolbar">
-            <button
-              disabled={action.busy || !simulation}
-              onClick={() =>
-                void action.run(async () => {
-                  await api(id + 'run', 'POST', { mode: 'simulation' });
-                  await refresh();
-                }, '已启动模拟执行。')
-              }
-            >
-              <Icon name="play" />
-              模拟执行
-            </button>
             <button
               className="primary"
               disabled={
@@ -321,9 +306,7 @@ function TaskDetails({
           </div>
           <p className="help">
             {isCli && 'CLI 内部可能发起多次模型调用，实际计费来源以预检和账单为准。'}
-            {simulation
-              ? '此任务使用假 Agent。'
-              : connection
+            {connection
                 ? connection.name + ' · ' + (member?.modelId ?? '默认模型')
                 : '为此岗位绑定已启用的真实连接后可授权调用。'}
           </p>
@@ -477,8 +460,13 @@ function TaskDetails({
   );
 }
 
-export function BoardPage({ openPlans, events }: { openPlans: () => void; events: number }) {
+export function BoardPage({ openPlans, openStart = () => { location.hash = 'start'; }, events }: {
+  openPlans: () => void;
+  openStart?: () => void;
+  events: number;
+}) {
   const { data: board, error, reload } = useResource<Board>('board');
+  const autopilot = useResource<{ remaining: number; running: number } | null>('autopilot');
   const [owner, setOwner] = useState('');
   const [selected, setSelected] = useState('');
   const openRequest = useRef(0);
@@ -487,7 +475,7 @@ export function BoardPage({ openPlans, events }: { openPlans: () => void; events
     await reload();
     if (openRequest.current === request) setSelected(id);
   }
-  const [dialog, setDialog] = useState<'demo' | 'dispatch' | 'stop' | 'accept'>();
+  const [dialog, setDialog] = useState<'dispatch' | 'stop' | 'accept'>();
   const [expected, setExpected] = useState<Board['acceptanceCandidate']>(null);
   const [version, setVersion] = useState<{
     id: string;
@@ -497,30 +485,48 @@ export function BoardPage({ openPlans, events }: { openPlans: () => void; events
   const [calls, setCalls] = useState(1);
   const approval = useApproval(dialog === 'dispatch' ? { purpose: 'dispatch', maxCalls: String(calls) } : undefined);
   const action = useAction();
+  const reloadAutopilot = autopilot.reload;
   useEffect(() => {
-    if (events) void reload();
-  }, [events, reload]);
+    if (events) {
+      void reload();
+      void reloadAutopilot();
+    }
+  }, [events, reload, reloadAutopilot]);
   const task = board?.tasks.find((t) => t.id === selected);
   const tasks = filteredTasks(board?.tasks ?? [], owner);
   const blocking = board?.slots.find((slot) => slot.id === board.criticalSlot);
-  const demo = () => setDialog('demo');
   const used = board?.executions.reduce((sum, e) => sum + e.calls, 0) ?? 0;
   const delivered = board?.tasks.filter((t) => t.status === 'done').length ?? 0;
   const ownerName = (id: string) => board?.agents.find((a) => a.id === id)?.name;
+  // The plan's final deliverables, newest version of each, so users need not dig through history.
+  const results = (board?.spec?.requiredSlots ?? []).flatMap((slotId) => {
+    const slot = board?.slots.find((s) => s.id === slotId);
+    const version = board?.versions.filter((v) => v.slotId === slotId).at(-1);
+    return slot && version ? [{ slot, version }] : [];
+  });
   return (
     <>
       <PageHeader title="协作任务板" eyebrow="协作" description={board?.spec?.goal || '查看成员分工、输入依赖与当前交付版本。'}>
-        <button onClick={demo}>
-          <Icon name="play" />
-          运行固定模拟
-        </button>
-        <button className="primary" onClick={openPlans}>
+        <button onClick={openPlans}>
+          <Icon name="plan" />
           工作流计划
+        </button>
+        <button className="primary" onClick={openStart}>
+          <Icon name="sparkle" />
+          新需求
         </button>
       </PageHeader>
       <Notice error={error || action.error} message={action.message} />
       {board?.spec ? (
         <>
+          {autopilot.data && (
+            <div className="notice autopilot" role="status">
+              <span className="spinner" aria-hidden="true" />
+              <p>
+                <strong>自动执行中</strong> · 正在运行 {autopilot.data.running} 项 · 剩余调用额度 {autopilot.data.remaining}
+              </p>
+            </div>
+          )}
           {board.stoppedPools.map((pool) => (
             <div key={pool} className="notice warn">
               <Icon name="pause" />
@@ -550,7 +556,7 @@ export function BoardPage({ openPlans, events }: { openPlans: () => void; events
               <p>
                 修订 {board.revision} · {board.tasks.length} 项任务
               </p>
-              <Meter value={delivered} max={board.tasks.length || 1} tone={undefined} />
+              <Meter value={delivered} max={board.tasks.length || 1} progress />
               <small className="stat-foot">已交付 {delivered} / {board.tasks.length}</small>
             </div>
             <div className="stat">
@@ -573,6 +579,34 @@ export function BoardPage({ openPlans, events }: { openPlans: () => void; events
               {blocking && <p>可解除 {blocking.unblocks} 项任务的等待</p>}
             </div>
           </section>
+          {results.length > 0 && (
+            <section className="panel results">
+              <div className="panel-head">
+                <span className="panel-icon"><Icon name="checkCircle" /></span>
+                <div>
+                  <h2>交付成果</h2>
+                  <p className="section-hint">
+                    {delivered === board.tasks.length ? '全部任务已完成，可以查看最终交付物。' : '已产出的最终交付物，后续任务完成后会更新版本。'}
+                  </p>
+                </div>
+              </div>
+              {results.map(({ slot, version: v }) => (
+                <div className="history version" key={slot.id}>
+                  <div>
+                    <strong>{slot.title} · v{v.number}</strong>
+                    <p>{v.kind === 'git_commit' ? 'Git 提交' : '文本'} · {v.stale ? '基于旧版本' : '最新'}</p>
+                  </div>
+                  <button
+                    className="primary"
+                    onClick={() => void action.run(async () => setVersion(await api('versions/' + encodeURIComponent(v.id))))}
+                  >
+                    <Icon name="file" />
+                    查看
+                  </button>
+                </div>
+              ))}
+            </section>
+          )}
           <div className="toolbar board-toolbar">
             <label className="filter">
               <Icon name="users" />
@@ -705,8 +739,11 @@ export function BoardPage({ openPlans, events }: { openPlans: () => void; events
           <section className="surface">
             <Empty icon="board">
               <strong>工作区尚无任务</strong>
-              <p>从计划模板开始，或使用假 Agent 演示完整流程。</p>
-              <button className="primary" onClick={openPlans}>创建计划</button>
+              <p>输入一句需求，AI 会设计团队、拆分任务并自动执行。</p>
+              <button className="primary" onClick={openStart}>
+                <Icon name="sparkle" />
+                新需求
+              </button>
             </Empty>
           </section>
         )
@@ -733,18 +770,17 @@ export function BoardPage({ openPlans, events }: { openPlans: () => void; events
       {dialog && (
         <Modal
           title={
-            { demo: '运行固定模拟', dispatch: '并发派发', stop: '全局停止', accept: '验收主卡' }[dialog]
+            { dispatch: '并发派发', stop: '全局停止', accept: '验收主卡' }[dialog]
           }
           onClose={() => setDialog(undefined)}
         >
           <div className="confirm">
             <span className={'confirm-icon' + (dialog === 'stop' ? ' danger' : '')}>
-              <Icon name={{ demo: 'play', dispatch: 'send', stop: 'stop', accept: 'flag' }[dialog] as IconName} />
+              <Icon name={{ dispatch: 'send', stop: 'stop', accept: 'flag' }[dialog] as IconName} />
             </span>
             <p>
               {
                 {
-                  demo: '用假 Agent 运行「按负责人筛选」工作流，不调用真实模型。',
                   dispatch: '批准本次派发中的真实模型调用。实际费用取决于所选连接。',
                   stop: '取消当前工作区全部未结束任务并终止在途执行；已发出的调用可能已经计费。',
                   accept: '按当前交付物版本快照检查验收条件。',
@@ -782,16 +818,17 @@ export function BoardPage({ openPlans, events }: { openPlans: () => void; events
               }
               onClick={() =>
                 void action.run(async () => {
-                  const url = { demo: 'demo/run', dispatch: 'dispatch', stop: 'stop', accept: 'accept' }[
+                  const url = { dispatch: 'dispatch', stop: 'stop', accept: 'accept' }[
                     dialog
                   ];
                   await api(url, 'POST', dialog === 'dispatch' ? { approved: true, maxCalls: calls } : dialog === 'accept' ? { expected } : {}, undefined, dialog === 'dispatch' ? approval.preview?.stamp : undefined);
                   await reload();
+                  await reloadAutopilot();
                   setDialog(undefined);
                 }, '已更新任务板。')
               }
             >
-              {{ demo: '运行模拟', dispatch: '批准并派发', stop: '确认停止', accept: '检查并验收' }[dialog]}
+              {{ dispatch: '批准并派发', stop: '确认停止', accept: '检查并验收' }[dialog]}
             </button>
           </div>
         </Modal>

@@ -4,6 +4,22 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import type { BrowserContext } from 'playwright-core';
 import { startLocalServer } from '../src/local-server.ts';
+import { fakeGateway } from '../test/fake-team.ts';
+
+/** What the loopback planner returns: two members and a two-step task chain. */
+const smokePlan = {
+  title: '开业营销方案',
+  acceptance: ['包含目标客群', '包含内容日历'],
+  team: [
+    { id: 'researcher', name: '调研员', duty: '分析客群', systemPrompt: '你负责调研客群。', connection: 'local-gw' },
+    { id: 'writer', name: '撰稿人', duty: '撰写方案', systemPrompt: '你负责撰写方案。', connection: 'local-gw' },
+  ],
+  deliverables: [{ id: 'insights', title: '客群洞察' }, { id: 'plan-doc', title: '营销方案' }],
+  tasks: [
+    { id: 'research', title: '客群调研', description: '调研周边客群', owner: 'researcher', produces: ['insights'] },
+    { id: 'write', title: '撰写方案', description: '根据洞察撰写方案', owner: 'writer', consumes: ['insights'], produces: ['plan-doc'] },
+  ],
+};
 
 async function browserExecutable() {
   const explicit = process.env.BROWSER_EXECUTABLE;
@@ -33,7 +49,9 @@ async function smoke() {
   const executablePath = await browserExecutable();
   const root = await mkdtemp(join(tmpdir(), 'concordia-browser-'));
   let service: Awaited<ReturnType<typeof startLocalServer>> | undefined;
+  let remote: Awaited<ReturnType<typeof startLocalServer>> | undefined;
   let context: BrowserContext | undefined;
+  const gateway = await fakeGateway({ plan: JSON.stringify(smokePlan) });
   try {
     phase = '从正式构建产物启动服务（需先运行 pnpm build）';
     service = await startLocalServer(undefined, join(root, 'data'));
@@ -70,12 +88,12 @@ async function smoke() {
     });
     phase = '用一次性链接建立会话并连接事件流';
     await page.goto(service.launchUrl, { waitUntil: 'commit' });
-    await page.getByRole('heading', { name: '连接与成员', exact: true }).waitFor();
+    await page.getByRole('heading', { name: '新需求', exact: true }).waitFor();
     await page.getByText('实时更新已连接', { exact: true }).waitFor();
     assert.equal(new URL(page.url()).hash, '');
-    phase = '同一浏览器重开启动链接，沿免费入口使用键盘切页和后退';
+    phase = '同一浏览器重开启动链接，从空状态用键盘去添加连接并后退';
     await page.goto(service.launchUrl, { waitUntil: 'commit' });
-    const entry = page.getByRole('link', { name: '去任务板体验免费模拟', exact: true });
+    const entry = page.getByRole('button', { name: '添加连接', exact: true });
     await entry.focus();
     await entry.press('Enter');
     async function focusedPage(title: string) {
@@ -88,100 +106,88 @@ async function smoke() {
         title,
       );
     }
-    await focusedPage('协作任务板');
-    await page.getByRole('button', { name: '运行固定模拟', exact: true }).waitFor();
-    await page.goBack({ waitUntil: 'commit' });
     await focusedPage('连接与成员');
-    phase = '添加无凭据的演示网关并从验证页面补齐模型';
+    await page.goBack({ waitUntil: 'commit' });
+    await focusedPage('新需求');
+    phase = '在连接表单填写地址、API Key 和模型 ID';
+    await page.getByRole('link', { name: '连接与成员', exact: true }).click();
     await page.getByRole('button', { name: '＋ 添加连接', exact: true }).click();
     const connectionForm = page.getByRole('dialog', { name: '添加连接', exact: true });
-    await connectionForm.getByLabel('显示名称').fill('示例网关');
-    await connectionForm.getByLabel('标识（英文、数字或连字符）').fill('first-gateway');
-    await connectionForm.getByLabel('API 根地址').fill('https://smoke.invalid/v1');
+    await connectionForm.getByLabel('显示名称').fill('本机网关');
+    await connectionForm.getByLabel('标识（英文、数字或连字符）').fill('local-gw');
+    await connectionForm.getByLabel('API 地址').fill(gateway.baseUrl);
+    await connectionForm.getByLabel('API Key').fill('sk-smoke-test-0001');
+    await connectionForm.getByLabel('模型 ID').fill('local-test');
     await connectionForm.getByRole('button', { name: '保存连接' }).click();
-    await page.getByRole('button', { name: '验证', exact: true }).click();
-    const probe = page.getByRole('dialog', { name: '验证 · 示例网关', exact: true });
-    await probe.getByRole('button', { name: '为此连接添加模型' }).click();
-    const modelForm = page.getByRole('dialog', { name: '添加模型', exact: true });
-    await modelForm.getByLabel('显示名称').fill('示例模型');
-    await modelForm.getByLabel('标识（英文、数字或连字符）').fill('sample-model');
-    await modelForm.getByLabel('供应方模型 ID').fill('vendor-model');
+    await page.getByText('Key …0001', { exact: true }).waitFor();
+    assert.equal(await page.getByText('sk-smoke-test-0001').count(), 0);
+    phase = '把回环模型切换为 JSON 动作通道';
+    await page.getByRole('button', { name: /^模型/ }).click();
+    await page.getByRole('button', { name: '编辑', exact: true }).click();
+    const modelForm = page.getByRole('dialog', { name: '编辑模型', exact: true });
+    await modelForm.locator('summary').filter({ hasText: '高级调用参数' }).click();
+    await modelForm.getByLabel('动作通道').selectOption('json');
     await modelForm.getByRole('button', { name: '保存模型' }).click();
-    await probe.getByRole('combobox', { name: '测试模型' }).waitFor();
-    assert.equal(await probe.getByRole('combobox', { name: '测试模型' }).inputValue(), 'sample-model');
-    await probe.getByRole('button', { name: '关闭', exact: true }).last().click();
-    phase = '通过页面载入模板并预览差异';
-    await page.getByRole('link', { name: '计划与审批', exact: true }).click();
-    await page.getByRole('button', { name: '载入模板', exact: true }).click();
-    await page.getByRole('button', { name: '校验并预览差异', exact: true }).click();
-    await page.getByText('新增 6', { exact: true }).waitFor();
-    phase = '跨页面与刷新恢复草稿，重新预览才可批准';
-    const originalDraft = await page.getByLabel('工作流 JSON 草案').inputValue();
-    assert.ok(originalDraft.length > 0);
-    await page.getByText('草稿已与当前工作区同步，批准前须预览。', { exact: true }).waitFor();
-    await page.getByRole('link', { name: '连接与成员', exact: true }).click();
-    await page.getByRole('link', { name: '计划与审批', exact: true }).click();
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.getByText('草稿已与当前工作区同步，批准前须预览。', { exact: true }).waitFor();
-    assert.equal(await page.getByLabel('工作流 JSON 草案').inputValue(), originalDraft);
-    assert.equal(await page.getByRole('button', { name: '批准并应用此版本' }).count(), 0);
-    await page.getByRole('button', { name: '校验并预览差异', exact: true }).click();
-    phase = '批准计划并查看六张任务卡';
-    await page.getByRole('button', { name: '批准并应用此版本', exact: true }).click();
-    await page.getByRole('heading', { name: '协作任务板', exact: true }).waitFor();
-    await page.locator('.card').nth(5).waitFor();
-    assert.equal(await page.locator('.card').count(), 6);
-    phase = '通过独立确认框运行固定模拟';
-    const launcher = page.getByRole('button', { name: '运行固定模拟', exact: true });
-    const confirmation = page.getByRole('dialog', { name: '运行固定模拟', exact: true });
-    await launcher.click();
-    await confirmation.waitFor();
-    await page.keyboard.press('Escape');
-    await confirmation.waitFor({ state: 'hidden' });
-    assert.ok(await launcher.evaluate((el) => el === document.activeElement));
-    assert.ok(!mutations.includes('/api/demo/run'));
-    await launcher.press('Enter');
-    await confirmation.getByRole('button', { name: '运行模拟', exact: true }).click();
-    await page.locator('.lane.done .card').nth(4).waitFor();
-    phase = '核对五张已交付任务卡与主卡的验收版本';
-    const versions = page
-      .locator('details')
-      .filter({ has: page.locator('summary').filter({ hasText: '验收条件与交付版本' }) });
-    await versions.locator('summary').click();
-    const snapshot = JSON.parse(await versions.locator('pre').innerText()) as Record<string, unknown>;
-    assert.deepEqual(Object.keys(snapshot).sort(), [
-      'backend-code',
-      'contract',
-      'frontend-code',
-      'integration',
-    ]);
-    assert.ok(Object.values(snapshot).every((value) => typeof value === 'string' && value.length > 0));
-    phase = '切换活动页并刷新，核对持久化验收事件';
+    await modelForm.waitFor({ state: 'hidden' });
+    phase = '输入需求并生成方案';
+    await page.getByRole('link', { name: '新需求', exact: true }).click();
+    await page.getByLabel('需求描述').fill('为社区咖啡馆写一份开业营销方案');
+    await page.getByRole('button', { name: '生成方案', exact: true }).click();
+    await page.locator('.team-card').filter({ hasText: '调研员' }).waitFor();
+    await page.getByText('需要 客群洞察', { exact: true }).waitFor();
+    assert.ok(!mutations.some((path) => path.endsWith('/start')));
+    phase = '点一次开始执行，全部任务自动派发并验收';
+    await page.getByRole('button', { name: '开始执行', exact: true }).click();
+    await focusedPage('协作任务板');
+    await page.locator('.lane.done .card').nth(1).waitFor();
+    assert.equal(await page.locator('.card').count(), 2);
+    phase = '从交付成果打开最终交付物';
+    const results = page.locator('.panel.results');
+    await results.getByText('营销方案 · v1', { exact: true }).waitFor();
+    await results.getByRole('button', { name: '查看', exact: true }).click();
+    const deliverable = page.getByRole('dialog', { name: '交付物版本', exact: true });
+    await deliverable.getByText('交付 · plan-doc', { exact: true }).waitFor();
+    await deliverable.getByRole('button', { name: '关闭', exact: true }).click();
+    phase = '切换活动页并刷新，核对持久化的提交事件';
     await page.getByRole('link', { name: '活动记录', exact: true }).click();
-    const accepted = page.locator('summary').filter({ hasText: 'plan.accepted' });
-    await accepted.waitFor();
+    const submitted = page.locator('summary').filter({ hasText: 'execution.submitted' }).first();
+    await submitted.waitFor();
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await accepted.waitFor();
+    await submitted.waitFor();
     await page.getByText('实时更新已连接', { exact: true }).waitFor();
     phase = '检查页面异常、HTTP 状态及实际提交的操作';
     assert.equal(scriptErrors, 0);
     assert.equal(consoleErrors, 0);
     assert.equal(httpFailures, 0);
-    assert.deepEqual(mutations, [
+    assert.deepEqual(mutations.map((path) => path.replace(/\/api\/autoplan\/[^/]+\//, '/api/autoplan/:id/')), [
       '/session',
       '/api/connections',
       '/api/models',
-      '/api/spec/preview',
-      '/api/spec/preview',
-      '/api/spec/apply',
-      '/api/demo/run',
+      '/api/autoplan',
+      '/api/autoplan/:id/start',
     ]);
+    phase = '服务器模式：未登录跳转登录页，密码登录后进入新需求，退出后回到登录页';
+    remote = await startLocalServer(undefined, join(root, 'remote'), { password: 'smoke-password-1', host: '127.0.0.1', port: 0 });
+    const login = await context.newPage();
+    await login.goto(remote.url + '/', { waitUntil: 'commit' });
+    await login.getByRole('heading', { name: '登录 Concordia', exact: true }).waitFor();
+    await login.getByLabel('访问密码').fill('wrong password');
+    await login.getByRole('button', { name: '登录', exact: true }).click();
+    await login.getByText('密码不正确。', { exact: true }).waitFor();
+    await login.getByLabel('访问密码').fill('smoke-password-1');
+    await login.getByRole('button', { name: '登录', exact: true }).click();
+    await login.getByRole('heading', { name: '新需求', exact: true }).waitFor();
+    await login.getByText('服务器模式').waitFor();
+    await login.getByRole('button', { name: '退出登录', exact: true }).click();
+    await login.getByRole('heading', { name: '登录 Concordia', exact: true }).waitFor();
   } finally {
     try {
       await context?.close();
     } finally {
       try {
         await service?.close();
+        await remote?.close();
+        await gateway.close();
       } finally {
         await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
       }
@@ -192,7 +198,7 @@ async function smoke() {
 try {
   await smoke();
   process.stdout.write(
-    '浏览器冒烟通过：一次性会话和再次打开、键盘返回首页、免费模拟入口、网关模型配置、模板预览与批准、六张任务卡、模拟交付、验收快照及刷新后的活动记录。\n',
+    '浏览器冒烟通过：一次性会话和再次打开、键盘切页与后退、网页填写 API Key 与模型、一句话生成方案、一键自动执行与验收、查看交付成果、刷新后的活动记录，以及服务器模式的密码登录与退出。\n',
   );
 } catch (error) {
   // Launch and navigation errors can embed arguments, URLs or DOM text.

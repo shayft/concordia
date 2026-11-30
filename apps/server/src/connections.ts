@@ -4,11 +4,12 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { FastifyInstance } from 'fastify';
 import { type z } from 'zod';
 import {
-  catalogModelSchema, connectionSchema, writableConnectionSchema, inspectConnectionSchema, memberSchema, quotaPoolSchema, testConnectionSchema,
+  catalogModelSchema, connectionSchema, inspectConnectionSchema, memberSchema, quotaPoolSchema, testConnectionSchema,
   type Catalog, type CatalogModel, type Connection, type Member, type QuotaPool,
 } from '@concordia/protocol/connections';
 import { createModelProvider, type ProviderConfig, type CredentialReader } from '@concordia/providers';
 import { CliDiagnosticError, inspectCli, runCliProbe } from '@concordia/runtimes';
+import type { SecretStore } from './secrets.ts';
 
 const entities = {
   connections: { table: 'connections', schema: connectionSchema },
@@ -25,6 +26,7 @@ export interface CatalogOptions {
   runningCount?(filter: RunningFilter): number;
   assertCanExecute?(): void;
   readCredential?: CredentialReader;
+  secrets?: SecretStore;
 }
 
 interface Probe extends RunningFilter { controller: AbortController; modelId?: string }
@@ -77,7 +79,6 @@ function selectedModel(db: DatabaseSync, connection: Connection, id?: string) {
 export function resolveMember(db: DatabaseSync, memberId: string) {
   const member = find(db, 'members', memberId);
   const connection = find(db, 'connections', member.connectionId);
-  if (connection.id.startsWith('mock-')) throw new CatalogError(409, '此旧连接标识为模拟系统保留，请新建连接并重新绑定成员。');
   if (!member.enabled || !connection.enabled) throw new CatalogError(409, '成员或连接已禁用。');
   const model = selectedModel(db, connection, member.modelId);
   const pool = connection.poolId ? find(db, 'pools', connection.poolId) : null;
@@ -98,9 +99,6 @@ export function providerConfig(connection: Connection, model: CatalogModel | nul
 }
 
 function checkConfig(db: DatabaseSync, key: Resource, data: Connection | CatalogModel | Member | QuotaPool, editing: boolean) {
-  if (key === 'connections' && !writableConnectionSchema.safeParse(data).success) {
-    throw new CatalogError(400, 'mock- 标识供模拟使用，请为真实连接选择其他标识。');
-  }
   if (key === 'members' && 'role' in data) {
     const seen = new Set([data.id]);
     let superior = data.reportsTo;
@@ -163,6 +161,28 @@ export function registerConnectionRoutes(app: FastifyInstance, db: DatabaseSync,
       return reply.code(status).send({ error: '配置操作失败。' });
     });
     api.get('/api/catalog', async () => getCatalog(db));
+    // Keys typed into the browser. Only a short hint is ever returned.
+    api.get('/api/secrets', async () => options.secrets?.hints() ?? {});
+    api.put<ResourceParams>('/api/connections/:id/secret', async (request, reply) => {
+      const secrets = options.secrets;
+      if (!secrets) throw new CatalogError(404, '此服务未启用密钥存储。');
+      const body = request.body as { value?: unknown } | null;
+      const value = typeof body?.value === 'string' ? body.value.trim() : '';
+      if (!/^[!-~]{1,4096}$/u.test(value)) throw new CatalogError(400, 'API Key 须为非空可见 ASCII 字符，且不含空格或换行。');
+      mutate(db, () => {
+        const previous = find(db, 'connections', request.params.id);
+        if (!('baseUrl' in previous)) throw new CatalogError(400, 'CLI 连接使用其原生登录，无需填写 API Key。');
+        checkIdle('connections', previous.id);
+        secrets.set(previous.id, value);
+        const ref = 'secret:' + previous.id;
+        if (previous.credentialRef !== ref) {
+          const next = { ...previous, credentialRef: ref };
+          db.prepare('UPDATE connections SET document = ? WHERE id = ?').run(JSON.stringify(next), previous.id);
+        }
+        recordDecision(db, 'connections.secret_set', null, { id: previous.id });
+      });
+      return reply.code(204).send();
+    });
     for (const key of Object.keys(entities) as Resource[]) {
       const { table, schema } = entities[key];
       const path = '/api/' + key;
@@ -193,7 +213,10 @@ export function registerConnectionRoutes(app: FastifyInstance, db: DatabaseSync,
         mutate(db, () => {
           const previous = find(db, key, request.params.id);
           checkIdle(key, request.params.id);
+          // Models entered with an API connection belong to it. Members still block deletion.
+          if (key === 'connections') db.prepare('DELETE FROM catalog_models WHERE connection_id = ? AND id NOT IN (SELECT model_id FROM members WHERE model_id IS NOT NULL)').run(request.params.id);
           db.prepare('DELETE FROM ' + table + ' WHERE id = ?').run(request.params.id);
+          if (key === 'connections') options.secrets?.delete(request.params.id);
           recordDecision(db, key + '.deleted', null, { before: configSnapshot(previous) });
         });
         return reply.code(204).send();
@@ -208,7 +231,6 @@ export function registerConnectionRoutes(app: FastifyInstance, db: DatabaseSync,
         if (member && (!member.enabled || (input.modelId && input.modelId !== member.modelId)))
           throw new CatalogError(409, '岗位已禁用或所选模型与绑定不符。');
         const connection = find(db, 'connections', member?.connectionId ?? request.params.id);
-        if (connection.id.startsWith('mock-')) throw new CatalogError(409, '此旧连接标识为模拟系统保留，请重新配置。');
         if (!connection.enabled) throw new CatalogError(409, '连接已禁用。');
         const model = selectedModel(db, connection, member?.modelId ?? input.modelId);
         const pool = connection.poolId ? find(db, 'pools', connection.poolId) : null;

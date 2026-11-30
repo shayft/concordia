@@ -9,9 +9,10 @@ import { Scheduler } from '@concordia/core/workflow';
 import { openStore } from '@concordia/store';
 import { startLocalServer } from '../src/local-server.ts';
 import { browserSession } from './browser-session.ts';
+import { fakeGateway, seedTeam } from './fake-team.ts';
 
 it.each(['insert', 'update'] as const)(
-  '模拟批次遇到审计 %s 写失败时释放任务，重启后按归档执行对账',
+  '批次遇到审计 %s 写失败时释放任务，重启后按归档执行对账',
   async (failure) => {
     const root = mkdtempSync(join(tmpdir(), 'concordia-audit-fault-'));
     const data = join(root, 'data'),
@@ -19,16 +20,18 @@ it.each(['insert', 'update'] as const)(
     mkdirSync(join(web, 'assets'), { recursive: true });
     writeFileSync(join(web, 'index.html'), '<title>test</title>');
     let server: Awaited<ReturnType<typeof startLocalServer>> | undefined;
+    const gateway = await fakeGateway();
     try {
       server = await startLocalServer(web, data);
       const browser = await browserSession(new URL(server.launchUrl));
+      await seedTeam(browser, gateway.baseUrl, ['a', 'b']);
       const spec = {
         id: 'first',
         title: '排班',
         goal: '核对失败的审计写入',
         acceptance: ['交付物可回读'],
-        agents: ['a', 'b'].map((id) => ({ id, name: id, connection: 'mock-' + id })),
-        slots: [{ id: 'out', title: '模拟成果' }],
+        agents: ['a', 'b'].map((id) => ({ id, name: id, connection: 'gw' })),
+        slots: [{ id: 'out', title: '成果' }],
         tasks: [
           { id: 'one', title: '第一张卡', owner: 'a', produces: ['out'] },
           {
@@ -84,7 +87,7 @@ it.each(['insert', 'update'] as const)(
       const grants = audit.items.filter((row: { action: string }) => row.action === 'approval.granted');
       expect(grants).toMatchObject([
         {
-          calls: [],
+          calls: failure === 'insert' ? [] : [expect.objectContaining({ count: 1 })],
           executions: [{ execution: executionId, status: failure === 'insert' ? 'failed' : 'success' }],
         },
       ]);
@@ -94,6 +97,7 @@ it.each(['insert', 'update'] as const)(
     } finally {
       try {
         await server?.close();
+        await gateway.close();
       } finally {
         rmSync(root, { recursive: true, force: true });
       }

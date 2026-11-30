@@ -1,0 +1,26 @@
+# docker compose up -d --build
+# Then open http://<server>:8080 (or your HTTPS domain) and log in with CONCORDIA_PASSWORD.
+services:
+  concordia:
+    build: .
+    image: concordia:latest
+    restart: unless-stopped
+    init: false # the image runs tini itself
+    ports:
+      # With a reverse proxy on the same host, change to "127.0.0.1:8080:8080".
+      - "${CONCORDIA_BIND:-8080}:8080"
+    environment:
+      CONCORDIA_PASSWORD: ${CONCORDIA_PASSWORD:?Set CONCORDIA_PASSWORD in .env (at least 8 characters)}
+      # The address users type, e.g. https://concordia.example.com, when behind HTTPS.
+      CONCORDIA_PUBLIC_URL: ${CONCORDIA_PUBLIC_URL:-}
+      # Optional. Keeps web-entered API keys decryptable if the data volume's key file is lost.
+      CONCORDIA_SECRET_KEY: ${CONCORDIA_SECRET_KEY:-}
+    volumes:
+      # Workspaces, catalog, encrypted API keys and the master key file.
+      - concordia-data:/data
+      # Claude Code and Codex logins survive image upgrades.
+      - concordia-home:/home/node
+
+volumes:
+  concordia-data:
+  concordia-home:

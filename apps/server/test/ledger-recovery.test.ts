@@ -9,6 +9,7 @@ import { copyApplicationState } from '../src/backup.ts';
 import { acquireDataDirectory } from '../src/data-directory.ts';
 import { startLocalServer } from '../src/local-server.ts';
 import { git } from '../src/worktrees/git.ts';
+import { acceptedDelivery, fakeGateway } from './fake-team.ts';
 import { browserSession } from './browser-session.ts';
 
 let scratch: string, data: string, web: string;
@@ -38,7 +39,8 @@ afterEach(async () => { await stop(); await rm(scratch, { recursive: true, force
 
 it('既有默认看板旁遗失目录库，重启不创建替代库；复原后仍保留上限及验收', { timeout: 30_000 }, async () => {
   let ui = await start();
-  await json(ui.post('/api/demo/run', {}));
+  const gateway = await fakeGateway();
+  try { await acceptedDelivery(ui, gateway.baseUrl); } finally { await gateway.close(); }
   await json(ui.post('/api/budgets/global/all', { maxCalls: 1 }, 'PUT'));
   const { acceptance } = await json(ui.get('/api/board'));
   expect(acceptance.integration).toBeTruthy();
@@ -258,46 +260,3 @@ it.each(['empty', 'foreign', 'damaged', 'missing-column'] as const)(
     expect(await readdir(join(data, 'processes'))).toEqual([id + '.json']);
   },
 );
-
-it('已使用的演练丢失历史库，启动和备份拒绝；有效的原库带回原演练和审批阶段', { timeout: 90_000 }, async () => {
-  let ui = await start();
-  const run = await json(ui.post('/api/delivery/start', { approved: true }));
-  expect(run.phase).toBe('approve-test');
-  await stop();
-  const file = join(data, 'assignee-delivery', 'delivery.sqlite');
-  const backup = join(scratch, 'legacy');
-  await copyApplicationState('create', data, backup);
-  const saved = join(scratch, 'saved-history.sqlite');
-  await rename(file, saved);
-  const catalog = join(data, 'catalog.sqlite');
-  const before = await readFile(catalog);
-  await expect(start()).rejects.toThrow('演练的历史库缺失');
-  expect(await readFile(catalog)).toEqual(before);
-  await expect(access(file)).rejects.toMatchObject({ code: 'ENOENT' });
-  const rejected = join(scratch, 'must-not-publish');
-  await expect(copyApplicationState('create', data, rejected)).rejects.toThrow('演练的历史库缺失');
-  await expect(access(rejected)).rejects.toMatchObject({ code: 'ENOENT' });
-  await rm(join(backup, 'assignee-delivery', 'delivery.sqlite'));
-  await signLegacyFixture(backup);
-  await expect(copyApplicationState('restore', backup, rejected)).rejects.toThrow('演练的历史库缺失');
-  await expect(access(rejected)).rejects.toMatchObject({ code: 'ENOENT' });
-  await rename(saved, file);
-  ui = await start();
-  expect(await json(ui.get('/api/delivery'))).toMatchObject({ id: run.id, phase: 'approve-test', command: { id: run.command.id } });
-});
-
-it('仅建立空演练目录的首次启动可继续；缺主库的孤立演练日志保留现场', { timeout: 60_000 }, async () => {
-  await start();
-  await stop();
-  const dir = join(data, 'assignee-delivery');
-  await rename(dir, join(scratch, 'complete'));
-  await mkdir(join(dir, 'objects'), { recursive: true });
-  const journal = join(dir, 'delivery.sqlite-journal');
-  await writeFile(journal, 'synthetic hot journal');
-  await expect(start()).rejects.toThrow('演练的历史库缺失');
-  await expect(copyApplicationState('create', data, join(scratch, 'wrong'))).rejects.toThrow('演练的历史库缺失');
-  expect(await readFile(journal, 'utf8')).toBe('synthetic hot journal');
-  await rm(journal);
-  const ui = await start();
-  expect(await json(ui.get('/api/delivery'))).toMatchObject({ phase: 'idle' });
-});

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { isCredentialReference, readCredential, storeCredential } from '../src/credentials.js';
+import { isCredentialReference, readCredential, setSecretResolver, storeCredential } from '../src/credentials.js';
 
 const store = vi.hoisted(() => ({
   open: vi.fn(),
@@ -62,5 +62,34 @@ describe('系统凭据引用', () => {
     await expect(readCredential(reference, controller.signal)).rejects.toThrow('已取消');
     await expect(readCredential(reference, controller.signal)).rejects.toThrow('已取消');
     expect(store.open).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('服务器部署的凭据引用', () => {
+  beforeEach(() => { vi.resetAllMocks(); });
+
+  it('env: 从服务进程环境读取，缺失时给出固定诊断，不触碰系统钥匙串', async () => {
+    const name = 'CONCORDIA_TEST_KEY_' + randomUUID().slice(0, 8).toUpperCase().replaceAll('-', '_');
+    expect(isCredentialReference('env:' + name)).toBe(true);
+    expect(isCredentialReference('env:1BAD')).toBe(false);
+    await expect(readCredential('env:' + name)).rejects.toThrow('环境变量中没有这个密钥');
+    vi.stubEnv(name, 'sk-from-env');
+    try { expect(await readCredential('env:' + name)).toBe('sk-from-env'); }
+    finally { vi.unstubAllEnvs(); }
+    expect(store.open).not.toHaveBeenCalled();
+  });
+
+  it('secret: 通过服务端登记的解析器读取网页保存的密钥', async () => {
+    expect(isCredentialReference('secret:gateway')).toBe(true);
+    setSecretResolver(undefined);
+    await expect(readCredential('secret:gateway')).rejects.toThrow('还没有保存密钥');
+    setSecretResolver(id => (id === 'gateway' ? 'sk-from-web' : undefined));
+    try {
+      expect(await readCredential('secret:gateway')).toBe('sk-from-web');
+      await expect(readCredential('secret:other')).rejects.toThrow('还没有保存密钥');
+      setSecretResolver(() => { throw new Error('bad tag'); });
+      await expect(readCredential('secret:gateway')).rejects.toThrow(/^无法解密已保存的密钥。请检查数据目录的主密钥。$/u);
+    } finally { setSecretResolver(undefined); }
+    expect(store.open).not.toHaveBeenCalled();
   });
 });

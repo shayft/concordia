@@ -1,6 +1,5 @@
 import { useState, type FormEvent } from 'react';
 import { api, useAction, useResource } from './api.ts';
-import { Delivery } from './delivery.tsx';
 import { Empty, Field, Modal, Notice, PageHeader } from './ui.tsx';
 import { Icon } from './icons.tsx';
 
@@ -128,7 +127,6 @@ export function WorktreesPage() {
           <span className="glyph">＋</span> 注册项目
         </button>
       </PageHeader>
-      <Delivery />
       <Notice error={state.error || board.error || feedback.error} message={feedback.message} />
       <div className="section-title">
         <h2>已注册的项目</h2>

@@ -25,6 +25,22 @@ function isMember(row: Row): row is Member {
   return 'role' in row;
 }
 const tabs = { connections: '连接', models: '模型', members: '岗位', pools: '额度池' };
+/** Official API roots. The protocol adapters append their own path and never add /v1 themselves. */
+const presets: Partial<Record<Connection['kind'], string>> = {
+  anthropic: 'https://api.anthropic.com/v1',
+  responses: 'https://api.openai.com/v1',
+  'chat-completions': 'https://api.openai.com/v1',
+  gemini: 'https://generativelanguage.googleapis.com/v1beta',
+};
+const modelHints: Partial<Record<Connection['kind'], string>> = {
+  anthropic: '例如 claude-sonnet-5-5, claude-opus-5-5',
+  responses: '例如 gpt-5',
+  'chat-completions': '网关支持的模型名，如 deepseek-chat',
+  gemini: '例如 gemini-2.5-pro',
+};
+const modelRecordId = (connection: string, model: string) =>
+  (connection + '-' + model).toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 120);
+export type SecretHints = Record<string, { hint: string; updated: number }>;
 const cli = (kind: Connection['kind']) => kind === 'claude' || kind === 'codex';
 const text = (form: FormData, field: string) => String(form.get(field) ?? '').trim();
 function readPricing(form: FormData) {
@@ -49,9 +65,10 @@ type FormProps = {
   refresh: () => Promise<void>;
   fixedConnection?: string;
   saved?: (id: string) => void;
+  secrets?: SecretHints;
 };
 
-function Editor({ tab, catalog, id, onClose, refresh, fixedConnection, saved }: FormProps) {
+function Editor({ tab, catalog, id, onClose, refresh, fixedConnection, saved, secrets }: FormProps) {
   const connection = catalog.connections.find((c) => c.id === id);
   const cliConnection = connection && !('baseUrl' in connection) ? connection : undefined;
   const apiConnection = connection && 'baseUrl' in connection ? connection : undefined;
@@ -60,6 +77,8 @@ function Editor({ tab, catalog, id, onClose, refresh, fixedConnection, saved }: 
   const pool = catalog.pools.find((p) => p.id === id);
   const item = { connections: connection, models: model, members: member, pools: pool }[tab];
   const [kind, setKind] = useState<Connection['kind']>(connection?.kind ?? 'chat-completions');
+  const [baseUrl, setBaseUrl] = useState(apiConnection?.baseUrl ?? presets['chat-completions'] ?? '');
+  const storedKey = id ? secrets?.[id] : undefined;
   const [connectionId, setConnectionId] = useState(
     fixedConnection ?? (tab === 'members' ? member : model)?.connectionId ?? catalog.connections[0]?.id ?? '',
   );
@@ -71,7 +90,9 @@ function Editor({ tab, catalog, id, onClose, refresh, fixedConnection, saved }: 
     const recordId = id ?? text(fields, 'id');
     const base = { id: recordId, name: text(fields, 'name') };
     const enabled = !item || !('enabled' in item) || item.enabled;
-    const ref = text(fields, 'credentialRef');
+    const apiKey = text(fields, 'apiKey');
+    const ref = apiKey ? 'secret:' + recordId : text(fields, 'credentialRef');
+    const modelIds = text(fields, 'modelIds').split(/[,，\s]+/).filter(Boolean);
     void feedback.run(async () => {
       const json = (field: string) => {
         const value = text(fields, field);
@@ -95,6 +116,7 @@ function Editor({ tab, catalog, id, onClose, refresh, fixedConnection, saved }: 
                     executable: text(fields, 'executable') || undefined,
                     cwd: text(fields, 'cwd') || undefined,
                     actionChannel: text(fields, 'actionChannel') || undefined,
+                    ...(kind === 'claude' && fields.has('unmanagedConfirmed') && { unmanagedConfirmed: true }),
                   }
                 : {
                     baseUrl: text(fields, 'baseUrl'),
@@ -133,6 +155,15 @@ function Editor({ tab, catalog, id, onClose, refresh, fixedConnection, saved }: 
                 }
               : { ...base, maxConcurrent: Number(text(fields, 'maxConcurrent')) };
       await api(tab + (id ? '/' + encodeURIComponent(id) : ''), id ? 'PUT' : 'POST', data);
+      if (tab === 'connections' && !cli(kind)) {
+        if (apiKey) await api('connections/' + encodeURIComponent(recordId) + '/secret', 'PUT', { value: apiKey });
+        for (const modelId of modelIds) {
+          if (catalog.models.some((m) => m.connectionId === recordId && m.modelId === modelId)) continue;
+          await api('models', 'POST', {
+            id: modelRecordId(recordId, modelId), name: modelId, connectionId: recordId, modelId, enabled: true,
+          });
+        }
+      }
       await refresh();
       saved?.(recordId);
       onClose();
@@ -168,7 +199,11 @@ function Editor({ tab, catalog, id, onClose, refresh, fixedConnection, saved }: 
                   <select
                     id="kind"
                     value={kind}
-                    onChange={(e) => setKind(e.target.value as Connection['kind'])}
+                    onChange={(e) => {
+                      const next = e.target.value as Connection['kind'];
+                      setKind(next);
+                      if (!baseUrl || Object.values(presets).includes(baseUrl)) setBaseUrl(presets[next] ?? '');
+                    }}
                   >
                     {Object.entries(protocols).map(([k, v]) => (
                       <option key={k} value={k}>
@@ -220,18 +255,50 @@ function Editor({ tab, catalog, id, onClose, refresh, fixedConnection, saved }: 
                         placeholder="留空则使用临时目录"
                       />
                     </Field>
+                    {kind === 'claude' && (
+                      <label className="check wide-field">
+                        <input
+                          type="checkbox"
+                          name="unmanagedConfirmed"
+                          defaultChecked={cliConnection?.unmanagedConfirmed === true}
+                        />
+                        已在 Claude Code 的 /status 核对没有受管设置，允许自动执行时直接启动
+                      </label>
+                    )}
                   </>
                 ) : (
                   <>
-                    <Field name="baseUrl" label="API 根地址">
+                    <Field name="baseUrl" label="API 地址">
                       <input
                         id="baseUrl"
                         name="baseUrl"
                         type="url"
                         required
-                        defaultValue={apiConnection?.baseUrl}
+                        value={baseUrl}
+                        onChange={(e) => setBaseUrl(e.target.value)}
                         placeholder="https://gateway.example/v1"
                       />
+                    </Field>
+                    <Field
+                      name="apiKey"
+                      label="API Key"
+                      hint={storedKey ? '已保存 ' + storedKey.hint + '，留空则保持不变' : '加密保存在服务器，不会再显示'}
+                    >
+                      <input
+                        id="apiKey"
+                        name="apiKey"
+                        type="password"
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder={storedKey ? '••••••••' : 'sk-…'}
+                      />
+                    </Field>
+                    <Field
+                      name="modelIds"
+                      label={id ? '追加模型 ID' : '模型 ID'}
+                      hint={(modelHints[kind] ?? '') + '；多个用逗号分隔'}
+                    >
+                      <input id="modelIds" name="modelIds" autoComplete="off" spellCheck={false} />
                     </Field>
                     <Field name="stream" label="任务与规划响应模式">
                       <select id="stream" name="stream" defaultValue={apiConnection?.stream === false ? 'off' : 'on'}>
@@ -239,16 +306,7 @@ function Editor({ tab, catalog, id, onClose, refresh, fixedConnection, saved }: 
                         <option value="off">非流式（JSON）</option>
                       </select>
                     </Field>
-                    <Field name="credentialRef" label="系统凭据引用">
-                      <input
-                        id="credentialRef"
-                        name="credentialRef"
-                        pattern="keychain:[A-Za-z0-9._\-]+"
-                        defaultValue={apiConnection?.credentialRef}
-                        placeholder="keychain:my-gateway"
-                        autoComplete="off"
-                      />
-                    </Field>
+
                   </>
                 )}
               </>
@@ -261,7 +319,7 @@ function Editor({ tab, catalog, id, onClose, refresh, fixedConnection, saved }: 
                   type="number"
                   min="1"
                   required
-                  defaultValue={(tab === 'pools' ? pool : connection)?.maxConcurrent ?? 1}
+                  defaultValue={(tab === 'pools' ? pool : connection)?.maxConcurrent ?? (tab === 'connections' && !cli(kind) ? 3 : 1)}
                 />
               </Field>
             )}
@@ -372,6 +430,16 @@ function Editor({ tab, catalog, id, onClose, refresh, fixedConnection, saved }: 
               <div className="form-grid">
                 {tab === 'connections' && (
                   <>
+                    <Field name="credentialRef" label="改用外部凭据引用" hint="keychain:名称 读系统钥匙串；env:变量名 读服务进程环境变量">
+                      <input
+                        id="credentialRef"
+                        name="credentialRef"
+                        pattern="(keychain:[A-Za-z0-9._\-]+|env:[A-Za-z_][A-Za-z0-9_]*|secret:[A-Za-z0-9._\-]+)"
+                        defaultValue={apiConnection?.credentialRef}
+                        placeholder="env:ANTHROPIC_API_KEY"
+                        autoComplete="off"
+                      />
+                    </Field>
                     <Field name="endpoint" label="自定义端点">
                       <input id="endpoint" name="endpoint" defaultValue={apiConnection?.endpoint} />
                     </Field>
@@ -630,7 +698,7 @@ function TestConnection({
 
 const tabIcons: Record<Tab, IconName> = { connections: 'plug', models: 'cpu', members: 'users', pools: 'layers' };
 const tabHints: Record<Tab, string> = {
-  connections: '已登录的 CLI 或自定义 API 网关，凭据只以系统钥匙串引用保存。',
+  connections: 'API 填写地址、Key 和模型即可使用；CLI 使用其原生登录。Key 加密保存在服务器。',
   models: '为连接绑定供应方模型 ID、动作通道和可选单价。',
   members: '岗位决定职责、系统提示词、连接与模型，以及可发出的动作。',
   pools: '同一订阅或网关账户下的连接共享并发上限。',
@@ -646,8 +714,18 @@ function RecordMark({ item, tab }: { item: Row; tab: Tab }) {
   );
 }
 
+function keySource(connection: Connection, secrets?: SecretHints) {
+  if (!('baseUrl' in connection)) return undefined;
+  const ref = connection.credentialRef;
+  if (!ref) return '未设置 Key';
+  if (ref.startsWith('secret:')) return secrets?.[ref.slice(7)] ? 'Key ' + secrets[ref.slice(7)].hint : 'Key 未保存';
+  if (ref.startsWith('env:')) return '环境变量 ' + ref.slice(4);
+  return '系统钥匙串';
+}
+
 export function CatalogPage() {
   const resource = useResource<Catalog>('catalog');
+  const secrets = useResource<SecretHints>('secrets');
   const feedback = useAction();
   const [tab, setTab] = useState<Tab>('connections');
   const [editor, setEditor] = useState<{ id?: string; forConnection?: string }>();
@@ -661,6 +739,15 @@ export function CatalogPage() {
         <>
           <span className="chip">{protocols[item.kind]}</span>
           <code>{'baseUrl' in item ? item.baseUrl : item.executable || '自动探测程序路径'}</code>
+          {'baseUrl' in item && (
+            <span className={'chip' + (item.credentialRef ? '' : ' warn')}>{keySource(item, secrets.data)}</span>
+          )}
+          {'baseUrl' in item && (
+            <span className="via">
+              <Icon name="cpu" />
+              {catalog?.models.filter((m) => m.connectionId === item.id).map((m) => m.modelId).join('、') || '尚无模型'}
+            </span>
+          )}
         </>
       );
     if ('connectionId' in item)
@@ -764,17 +851,12 @@ export function CatalogPage() {
               <strong>尚无{tabs[tab]}</strong>
               <p>
                 {tab === 'connections'
-                  ? '添加已登录的 CLI 或自定义 API 网关，随后可按需授权验证。'
+                  ? '添加一个 API（Anthropic、OpenAI、Gemini 或兼容网关），填好地址、Key 和模型 ID 就能用。'
                   : tab === 'pools'
                     ? '使用同一订阅或网关账户的连接可以共享并发上限。'
                     : '先添加连接，再设置模型和负责该岗位的成员。'}
               </p>
-              {tab === 'connections' && (
-                <a className="cta-link" href="#board">
-                  <Icon name="play" />
-                  去任务板体验免费模拟
-                </a>
-              )}
+
             </Empty>
           )}
         </section>
@@ -782,20 +864,20 @@ export function CatalogPage() {
       {catalog && tab === 'connections' && !catalog.members.length && (
         <ol className="steps-guide" aria-label="接入顺序">
           <li>
-            <strong>额度池</strong>
-            <span>同一账号的多个连接可共享并发上限（可选）。</span>
+            <strong>添加连接</strong>
+            <span>选协议，填 API 地址、Key 和模型 ID；可以添加多个。</span>
           </li>
           <li>
-            <strong>连接</strong>
-            <span>选择 CLI 或 API 协议，密钥只填 keychain: 引用。</span>
+            <strong>验证（可选）</strong>
+            <span>发一次很小的测试请求，确认 Key 和模型可用。</span>
           </li>
           <li>
-            <strong>模型与岗位</strong>
-            <span>绑定供应方模型 ID，再为岗位指定职责和连接。</span>
+            <strong>描述需求</strong>
+            <span>到「新需求」写下目标，AI 生成团队与任务方案。</span>
           </li>
           <li>
-            <strong>验证</strong>
-            <span>先预检，再单独批准一次真实调用。</span>
+            <strong>开始执行</strong>
+            <span>确认方案后点一次，任务会自动派发和交付。</span>
           </li>
         </ol>
       )}
@@ -807,7 +889,10 @@ export function CatalogPage() {
           catalog={catalog}
           id={editor.id}
           onClose={() => setEditor(undefined)}
-          refresh={resource.reload}
+          refresh={async () => {
+            await Promise.all([resource.reload(), secrets.reload()]);
+          }}
+          secrets={secrets.data}
         />
       )}
       {catalog && test && !editor && (

@@ -5,7 +5,7 @@ import { actionTools } from './actions.ts';
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u);
 const label = z.string().trim().min(1).max(256);
-const credentialRef = z.string().regex(/^keychain:[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u);
+const credentialRef = z.string().regex(/^(?:keychain:[A-Za-z0-9][A-Za-z0-9_.-]{0,127}|env:[A-Za-z_][A-Za-z0-9_]{0,127}|secret:[A-Za-z0-9][A-Za-z0-9_.-]{0,127})$/u);
 const count = z.number().int().min(1).max(1024);
 const common = { id, name: label, enabled: z.boolean().default(true) };
 const params = z.strictObject({
@@ -60,10 +60,10 @@ export const connectionSchema = z.union([
     ...base, kind: z.enum(cliKinds), actionChannel: z.enum(['mcp', 'json']).optional(),
     executable: z.string().min(1).max(4096).optional(),
     cwd: z.string().min(1).max(4096).optional(),
+    /** The owner confirmed in native `/status` that no managed Claude settings apply. Lets unattended runs proceed. */
+    unmanagedConfirmed: z.boolean().optional(),
   }),
 ]);
-// Existing records from an older catalog remain readable for migration and deletion.
-export const writableConnectionSchema = connectionSchema.refine(c => !c.id.startsWith('mock-'), 'mock- 为模拟连接保留前缀');
 export const catalogModelSchema = z.strictObject({
   pricing: modelPricingSchema.optional(),
   ...common, connectionId: id, modelId: z.string().trim().min(1).max(512), params: params.optional(),

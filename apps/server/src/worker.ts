@@ -14,7 +14,7 @@ import {
 } from '@concordia/runtimes';
 import { ModelCallError, runBuiltin } from '@concordia/runtimes/builtin';
 import { z } from 'zod';
-import { getCatalog, providerConfig, resolveMember, probeCount, type RunningFilter } from './connections.ts';
+import { providerConfig, resolveMember, probeCount, type RunningFilter } from './connections.ts';
 import {
   assertPoolAvailable,
   BudgetExceeded,
@@ -33,7 +33,7 @@ import type { WorktreeService } from './worktrees/service.ts';
 
 export const runOptions = z
   .strictObject({
-    mode: z.enum(['live', 'simulation']),
+    mode: z.literal('live'),
     approved: z.literal(true).optional(),
     maxCalls: z.number().int().min(1).max(50).default(1),
     projectId: z.string().min(1).max(180).optional(),
@@ -42,7 +42,10 @@ export const runOptions = z
     inspectionId: z.string().max(128).optional(),
   })
   .refine((x) => Boolean(x.projectId) === Boolean(x.treeId), '项目和工作树须同时指定');
-type Options = z.infer<typeof runOptions>;
+type Options = z.infer<typeof runOptions> & {
+  /** Started by an autopilot batch: CLI runs re-inspect themselves and use the connection's own confirmation. */
+  auto?: boolean;
+};
 type Binding = ReturnType<typeof resolveMember>;
 type LiveJob = {
   controller: AbortController;
@@ -62,7 +65,7 @@ const fileActions = new Set(['read_file', 'write_file', 'commit_artifact', 'run_
 export class Worker {
   readonly mcp = new ExecutionMcpServer((id, action) => this.dispatch(id, action));
   private jobs = new Map<string, LiveJob>();
-  private batch?: { remaining: number; routes: Map<string, string>; approvalId?: string };
+  private batch?: { remaining: number; routes: Map<string, string>; approvalId?: string; auto?: boolean };
   private scheduling = false;
   private stopping = false;
 
@@ -221,33 +224,31 @@ export class Worker {
     if (!task || task.status !== 'ready') throw new Error('任务尚未就绪');
     const agent = board.agents.find((a) => a.id === task.owner);
     if (!agent) throw new Error('任务没有有效成员');
-    const mock = agent.connection.startsWith('mock-');
-    if (mock && getCatalog(this.db).connections.some((c) => c.id === agent.connection))
-      throw new Error('真实连接与模拟标识冲突');
     if ([...this.jobs.values()].some((j) => j.task === taskId)) throw new Error('上一执行仍在退出');
-    if (mock !== (options.mode === 'simulation')) throw new Error('执行模式与计划中的连接不匹配');
-    if (!mock && !options.approved) throw new Error('真实连接调用需要批准');
-    if (mock && options.treeId) throw new Error('模拟执行不能写入工作树');
-    const binding = mock ? undefined : resolveMember(this.db, agent.id);
-    if (binding && binding.connection.id !== agent.connection)
+    if (!options.approved) throw new Error('真实连接调用需要批准');
+    const binding = resolveMember(this.db, agent.id);
+    if (binding.connection.id !== agent.connection)
       throw new Error('成员连接已变化，请重新批准计划');
-    if (binding) this.checkConnection(binding);
-    if (binding && !('baseUrl' in binding.connection) && !options.inspectionId)
+    this.checkConnection(binding);
+    if (!('baseUrl' in binding.connection) && !options.inspectionId && !options.auto)
       throw new Error('CLI 实跑需要预检 ID');
+    if (options.auto && !('baseUrl' in binding.connection)) {
+      options = { ...options, confirmUnmanaged: binding.connection.unmanagedConfirmed === true };
+    }
     if (options.treeId)
       this.trees.executionTree(options.projectId!, taskId, options.treeId, this.treeScope());
     if (shared && shared.remaining < 1) throw new Error('本批调用用尽');
-    const canRead = binding && (!binding.member.allowedActions || binding.member.allowedActions.includes('read_artifact'));
+    const canRead = !binding.member.allowedActions || binding.member.allowedActions.includes('read_artifact');
     // API tools (including JSON actions) need one more approved request to use a read result.
     // Final-output-only CLI actions have no return path to the model.
-    const canReceive = binding && ('baseUrl' in binding.connection
+    const canReceive = ('baseUrl' in binding.connection
       ? options.maxCalls > 1 && (task.maxCallsPerExecution ?? 2) > 1
         && task.maxCalls - board.executions.filter(e => e.taskId === task.id).reduce((n, e) => n + e.calls, 0) > 1
         && (board.spec?.maxCalls ?? 0) - board.executions.reduce((n, e) => n + e.calls, 0) > 1
       : binding.connection.actionChannel === 'mcp' || (binding.connection.kind === 'codex' && binding.connection.actionChannel !== 'json'));
     const approvalId = currentApprovalId();
-    const exec = this.scheduler.claim(taskId, binding?.model ?? undefined, {
-      deferCall: !!binding || !!approvalId, readArtifacts: !!canRead && !!canReceive, approvalId,
+    const exec = this.scheduler.claim(taskId, binding.model ?? undefined, {
+      deferCall: true, readArtifacts: canRead && canReceive, approvalId,
     });
     if (approvalId) {
       try {
@@ -266,14 +267,14 @@ export class Worker {
       task: taskId,
       member: agent.id,
       connection: agent.connection,
-      pool: binding?.poolId ?? exec.pool,
+      pool: binding.poolId,
       allowed: new Set(
         actionTools
           .map((tool) => tool.name)
           .filter(
             (name) =>
               (!fileActions.has(name) || options.treeId) &&
-              (!binding?.member.allowedActions || binding.member.allowedActions.includes(name)) &&
+              (!binding.member.allowedActions || binding.member.allowedActions.includes(name)) &&
               (!['create_task', 'assign_task'].includes(name) || agent.role === 'lead'),
           ),
       ),
@@ -282,19 +283,7 @@ export class Worker {
     };
     this.jobs.set(exec.id, job);
     job.finished = Promise.resolve()
-      .then(async () => {
-        if (binding) await this.execute(exec, job, binding, options, shared);
-        else {
-          if (approvalId) this.scheduler.reserveCall(exec.id);
-          for (const slotId of task.produces)
-            await this.dispatch(exec.id, {
-              type: 'publish_artifact',
-              slotId,
-              content: '模拟交付 · ' + task.title,
-            });
-          await this.dispatch(exec.id, { type: 'submit_result', summary: '模拟执行完成' });
-        }
-      })
+      .then(() => this.execute(exec, job, binding, options, shared))
       .catch((err: unknown) => {
         if (job.controller.signal.aborted) return;
         const kind =
@@ -322,7 +311,7 @@ export class Worker {
       })
       .finally(() => {
         this.mcp.close(exec.id);
-        if (shared && binding && !job.firstDispatched) shared.remaining++;
+        if (shared && !job.firstDispatched) shared.remaining++;
         if (approvalId) {
           try {
             const outcome = this.scheduler.board().executions.find(e => e.id === exec.id)?.status ?? 'unknown';
@@ -441,7 +430,7 @@ export class Worker {
     job: LiveJob,
     id: string,
     prompt: string,
-    options: Pick<Options, 'confirmUnmanaged' | 'inspectionId'>,
+    options: Pick<Options, 'confirmUnmanaged' | 'inspectionId' | 'auto'>,
     emit: (event: AgentRuntimeEvent) => void,
     outputOnly = false,
     beforeSend?: (reservationId: string) => void,
@@ -458,7 +447,9 @@ export class Worker {
       confirmUnmanaged: options.confirmUnmanaged,
       signal: job.controller.signal,
     };
-    if (!options.inspectionId) throw new Error('请先完成实际工作目录的预检');
+    // An autopilot run has no human-approved inspection; the runtime still inspects
+    // the same directory before spawning and refuses an unconfirmed or logged-out CLI.
+    if (!options.inspectionId && !options.auto) throw new Error('请先完成实际工作目录的预检');
     const { key, cwd } = this.cliLocation(binding, job.task, job.tree, job.project, outputOnly);
     const runtime = new CliAgentRuntime(config, this.mcp, {
       get: (key) =>
@@ -522,18 +513,26 @@ export class Worker {
     }
   }
 
-  startBatch(maxCalls: number) {
+  /**
+   * Dispatch ready tasks until the approved call count runs out. An autopilot batch also
+   * starts CLI members and accepts each submitted result, so the plan runs to completion
+   * after a single approval; the call budget and the user's limits still bound it.
+   */
+  startBatch(maxCalls: number, auto = false) {
     if (this.batch || this.stopping) throw new Error('批次正在运行或服务即将关闭');
     const routes = new Map<string, string>();
     for (const agent of this.scheduler.board().agents) {
-      if (agent.connection.startsWith('mock-')) continue;
       const selected = resolveMember(this.db, agent.id);
       if (selected.connection.id !== agent.connection) throw new Error('计划与成员路由不符');
       routes.set(agent.id, JSON.stringify(selected));
     }
-    this.batch = { remaining: maxCalls, routes, approvalId: currentApprovalId() };
+    this.batch = { remaining: maxCalls, routes, approvalId: currentApprovalId(), auto };
     this.wake();
     return { approvedCalls: maxCalls };
+  }
+  autopilot() {
+    const batch = this.batch;
+    return batch?.auto ? { remaining: batch.remaining, running: this.jobs.size } : null;
   }
   private wake() {
     if (!this.batch || this.scheduling || this.stopping) return;
@@ -542,24 +541,27 @@ export class Worker {
       this.scheduling = false;
       const batch = this.batch;
       if (!batch || this.stopping) return;
+      if (batch.auto) {
+        for (const task of this.scheduler.board().tasks.filter((t) => t.status === 'review')) {
+          try { this.scheduler.control(task.id, 'accept'); }
+          catch { /* Another window decided first. */ }
+        }
+      }
       const board = this.scheduler.board();
       for (const task of board.tasks.filter((t) => t.status === 'ready')) {
         if (batch !== this.batch || !batch.remaining) break;
         const agent = board.agents.find((a) => a.id === task.owner);
         if (!agent) continue;
-        const fake = agent.connection.startsWith('mock-');
         try {
-          if (!fake) {
-            const route = resolveMember(this.db, agent.id);
-            if (batch.routes.get(agent.id) !== JSON.stringify(route)) {
-              this.batch = undefined;
-              return;
-            }
-            if (!('baseUrl' in route.connection)) continue;
+          const route = resolveMember(this.db, agent.id);
+          if (batch.routes.get(agent.id) !== JSON.stringify(route)) {
+            this.batch = undefined;
+            return;
           }
+          if (!('baseUrl' in route.connection) && !batch.auto) continue;
           withApproval(batch.approvalId, () => this.start(
             task.id,
-            { mode: fake ? 'simulation' : 'live', approved: true, maxCalls: batch.remaining },
+            { mode: 'live', approved: true, maxCalls: Math.min(batch.remaining, 50), auto: batch.auto },
             batch,
           ));
         } catch {
@@ -678,23 +680,8 @@ export class Worker {
           lastProgress = bytes;
         }
       };
-      const sent = () => this.requests.sent(id);
       try {
-        signal.throwIfAborted();
-        if ('baseUrl' in binding.connection) {
-          let complete = false;
-          for await (const event of this.provider(binding, job).stream([{ role: 'user', content: prompt }], [], { signal, onDispatch: sent })) {
-            signal.throwIfAborted();
-            if (event.type === 'text_delta') receive(event.text);
-            if (event.type === 'completed') complete = true;
-            if (event.type === 'error') throw new ModelCallError(event.kind, event.message);
-          }
-          if (!complete) throw new Error('计划响应未完成');
-        } else {
-          await this.cli(binding, job, id, prompt, options, (event) => {
-            if (event.type === 'text_delta') receive(event.text);
-          }, true, sent);
-        }
+        await this.planningCall(binding, job, id, prompt, options, receive);
         signal.throwIfAborted();
         const parsed = workflowSpecSchema.parse(JSON.parse(text.trim()));
         for (const agent of parsed.agents) {
@@ -715,4 +702,83 @@ export class Worker {
     job.finished = Promise.resolve().then(run).catch(() => this.requests.rememberWriteFailure(id, bytes));
     return respond(id);
   }
+
+  /** One output-only call that streams the planner's text. Shared by roster plans and autoplans. */
+  private async planningCall(
+    binding: Binding, job: LiveJob, id: string, prompt: string,
+    options: Pick<Options, 'inspectionId' | 'confirmUnmanaged' | 'auto'>, receive: (delta: string) => void,
+  ) {
+    const signal = job.controller.signal;
+    const sent = () => this.requests.sent(id);
+    signal.throwIfAborted();
+    if ('baseUrl' in binding.connection) {
+      let complete = false;
+      for await (const event of this.provider(binding, job).stream([{ role: 'user', content: prompt }], [], { signal, onDispatch: sent })) {
+        signal.throwIfAborted();
+        if (event.type === 'text_delta') receive(event.text);
+        if (event.type === 'completed') complete = true;
+        if (event.type === 'error') throw new ModelCallError(event.kind, event.message);
+      }
+      if (!complete) throw new Error('计划响应未完成');
+    } else {
+      await this.cli(binding, job, id, prompt, options, (event) => {
+        if (event.type === 'text_delta') receive(event.text);
+      }, true, sent);
+    }
+    signal.throwIfAborted();
+  }
+
+  /**
+   * Prompt-first planning: a single call designs the team and splits the work for a goal.
+   * Runs in the background; the draft is stored with the request and applied only on start.
+   */
+  autoplan(goal: string, planner: Binding, prompt: string, build: (text: string) => object) {
+    if (this.stopping) throw new Error('服务正在关闭');
+    this.checkConnection(planner);
+    const id = randomUUID();
+    const job: LiveJob = {
+      controller: new AbortController(), task: 'plan-' + id, planning: true,
+      member: planner.member.id, connection: planner.connection.id, pool: planner.poolId,
+    };
+    const hash = createHash('sha256').update(JSON.stringify(['autoplan', goal, planner.connection.id, planner.model?.id ?? null])).digest('hex');
+    this.requests.start(id, planner.member.id, planner.connection.id, [], undefined, hash);
+    this.jobs.set(id, job);
+    let bytes = 0;
+    const run = async () => {
+      let text = '';
+      let lastProgress = 0;
+      const signal = job.controller.signal;
+      try {
+        const confirmUnmanaged = 'baseUrl' in planner.connection ? undefined : planner.connection.unmanagedConfirmed === true;
+        await this.planningCall(planner, job, id, prompt, { auto: true, confirmUnmanaged }, (delta) => {
+          signal.throwIfAborted();
+          bytes += Buffer.byteLength(delta);
+          if (bytes > 128 * 1024) throw new Error('方案过大，请缩小目标范围');
+          text += delta;
+          if (!lastProgress || bytes - lastProgress >= 2048) {
+            this.requests.progress(id, bytes);
+            lastProgress = bytes;
+          }
+        });
+        this.requests.finish(id, 'proposed', bytes, build(text));
+      } catch (error) {
+        const reason = signal.aborted ? undefined : planningFailure(error);
+        this.requests.finish(id, signal.aborted ? (this.stopping ? 'interrupted' : 'cancelled') : 'failed', bytes, undefined, reason);
+      } finally {
+        this.mcp.close(id);
+        this.jobs.delete(id);
+      }
+    };
+    job.finished = Promise.resolve().then(run).catch(() => this.requests.rememberWriteFailure(id, bytes));
+    return this.requests.get(id);
+  }
+}
+
+/** A reason the UI may show. Native and provider text never passes through unfiltered. */
+function planningFailure(error: unknown): string {
+  if (error instanceof CliDiagnosticError || error instanceof ModelCallError) return error.message.slice(0, 300);
+  if (error instanceof SyntaxError) return '模型返回的方案不是有效的 JSON，请重试或换一个模型。';
+  if (error instanceof z.ZodError) return '模型返回的方案缺少必要字段或格式不符，请重试或换一个模型。';
+  if (error instanceof Error && /^[\u4e00-\u9fff]/u.test(error.message)) return error.message.slice(0, 300);
+  return '规划失败，请重试。';
 }

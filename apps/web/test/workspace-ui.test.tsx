@@ -4,7 +4,7 @@ import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CatalogPage } from '../src/catalog.tsx';
 import { PlansPage } from '../src/plans.tsx';
-import { Delivery } from '../src/delivery.tsx';
+import { AutoplanPage } from '../src/autoplan.tsx';
 
 let dom: Window;
 let root: Root;
@@ -48,6 +48,25 @@ function button(label: string) {
 }
 async function click(el: HTMLElement) {
   await act(async () => el.click());
+}
+async function chooseSource(value: string) {
+  const el = container.querySelector<HTMLSelectElement>('[aria-label="草案来源"]')!;
+  await act(async () => {
+    el.value = value;
+    el.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+}
+async function typeInto(selector: string, value: string) {
+  const el = container.querySelector<HTMLTextAreaElement | HTMLInputElement>(selector)!;
+  const proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value);
+    el.dispatchEvent(new window.Event('input', { bubbles: true }));
+  });
+}
+async function pasteSpec(spec: unknown) {
+  await chooseSource('manual');
+  await typeInto('#draft', JSON.stringify(spec, null, 2));
 }
 
 it('CLI 连接先预检，再按批准请求调用一次，切换模型后清空预检', async () => {
@@ -108,13 +127,11 @@ it('修改计划只产生带预览修订号的显式批准', async () => {
   serve = (path) =>
     path === '/api/catalog'
       ? { connections: [], models: [], members: [], pools: [] }
-      : path.endsWith('/demo')
-        ? spec
-        : path.endsWith('/preview')
+      : path.endsWith('/preview')
           ? { spec, revision: 3, added: ['a'], removed: [], changed: [], taskChanges: [], settings: [{ field: 'maxTokens', before: 100, after: null }] }
           : {};
   await render(<PlansPage openBoard={openBoard} />);
-  await click(button('载入模板'));
+  await pasteSpec(spec);
   await click(button('校验并预览差异'));
   expect(requests.some((r) => r.path.endsWith('/apply'))).toBe(false);
   expect(container.textContent).toContain('基于修订 3');
@@ -159,44 +176,14 @@ it('切换草案来源后，较早返回的预览不能恢复批准按钮', asyn
     return spec;
   };
   await render(<PlansPage openBoard={() => {}} />);
-  await click(button('载入模板'));
+  await pasteSpec(spec);
   await click(button('校验并预览差异'));
-  const source = container.querySelector<HTMLSelectElement>('[aria-label="草案来源"]')!;
-  await act(async () => {
-    source.value = 'manual';
-    source.dispatchEvent(new window.Event('change', { bubbles: true }));
-  });
+  await chooseSource('meeting');
   await act(async () => {
     finishPreview({ spec, revision: 1, added: [], changed: [], removed: [], taskChanges: [], settings: [] });
   });
   expect(container.textContent).not.toContain('批准并应用此版本');
   expect(requests.some((request) => request.path.endsWith('/apply'))).toBe(false);
-});
-
-it('交付演练呈现命令和 diff 并分别绑定审批票据', async () => {
-  let state: Record<string, unknown> = {
-    phase: 'approve-test',
-    command: { id: 'command-1', sha: 'a', executable: '/test/node', args: ['--test'] },
-  };
-  serve = (path) => {
-    if (path.endsWith('/test'))
-      state = {
-        phase: 'review-merge',
-        review: { id: 'merge-1', targetSha: 'a', sha: 'b', diff: '+ one checked change' },
-      };
-    if (path.endsWith('/merge')) state = { phase: 'merged' };
-    return state;
-  };
-  await render(<Delivery />);
-  expect(container.textContent).toContain('--test');
-  await click(button('批准运行此测试命令'));
-  expect(container.textContent).toContain('+ one checked change');
-  expect(requests.filter((r) => r.path.endsWith('/merge'))).toHaveLength(0);
-  await click(button('批准合并此版本'));
-  expect(requests.filter((r) => r.method === 'POST').map((r) => r.body)).toEqual([
-    { approved: true, approvalId: 'command-1' },
-    { approved: true, approvalId: 'merge-1' },
-  ]);
 });
 
 it('看板按负责人、未分配和全部筛选，保留后端计算的阻塞优先级', async () => {
@@ -759,13 +746,12 @@ it('保存工作区草稿，切换到另一工作区无内容，返回时需重�
       draft.set(path, result);
       return result;
     }
-    if (path === '/api/templates/demo') return spec;
     if (path === '/api/spec/preview')
       return { revision: 2, spec, settings: [], taskChanges: [], added: [], removed: [], changed: [] };
     return { connections: [], members: [], models: [], pools: [] };
   };
   await render(<PlansPage key="a" workspace="a" openBoard={() => {}} />);
-  await click(button('载入模板'));
+  await pasteSpec(spec);
   await click(button('校验并预览差异'));
   expect(button('批准并应用此版本')).toBeTruthy();
   await render(<PlansPage key="b" workspace="b" openBoard={() => {}} />);
@@ -920,12 +906,100 @@ it('从看板逐项预览分工，运行期间仅可拒绝，刷新后批准所�
   expect(refresh).toHaveBeenCalledOnce();
 });
 
-it('空连接目录给出免费模拟入口，进入任务板不自动批准运行', async () => {
+it('空连接目录不再提供模拟入口，只引导添加真实连接', async () => {
   serve = () => ({ connections: [], members: [], models: [], pools: [] });
   await render(<CatalogPage />);
-  const link = [...container.querySelectorAll('a')].find((el) => el.textContent.includes('免费模拟'));
-  expect(link?.getAttribute('href')).toBe('#board');
+  expect(container.textContent).not.toContain('模拟');
+  expect(container.textContent).toContain('填好地址、Key 和模型 ID');
   expect(requests.filter((request) => request.method !== 'GET')).toHaveLength(0);
+});
+it('在网页填写 API Key 和模型：密钥单独保存且不回显，模型随连接创建', async () => {
+  const connections: Record<string, unknown>[] = [];
+  const models: Record<string, unknown>[] = [];
+  const secrets: Record<string, { hint: string; updated: number }> = {};
+  serve = (path, body) => {
+    if (path === '/api/catalog') return { connections, models, members: [], pools: [] };
+    if (path === '/api/secrets') return secrets;
+    if (path === '/api/connections') connections.push(body as Record<string, unknown>);
+    if (path === '/api/connections/deepseek/secret') secrets.deepseek = { hint: '…cret', updated: 1 };
+    if (path === '/api/models') models.push(body as Record<string, unknown>);
+    return body ?? {};
+  };
+  await render(<CatalogPage />);
+  await click(button('＋ 添加连接'));
+  const set = (field: string, value: string) => {
+    container.querySelector<HTMLInputElement>('dialog [name="' + field + '"]')!.value = value;
+  };
+  expect(container.querySelector<HTMLInputElement>('dialog [name="baseUrl"]')!.value).toBe('https://api.openai.com/v1');
+  expect(container.querySelector<HTMLInputElement>('dialog [name="apiKey"]')!.type).toBe('password');
+  set('id', 'deepseek');
+  set('name', 'DeepSeek');
+  set('baseUrl', 'https://api.deepseek.com/v1');
+  set('apiKey', 'sk-test-secret');
+  set('modelIds', 'deepseek-chat, deepseek-reasoner');
+  await click(button('保存连接'));
+  const writes = requests.filter((r) => r.method !== 'GET');
+  expect(writes.map((r) => r.method + ' ' + r.path)).toEqual([
+    'POST /api/connections',
+    'PUT /api/connections/deepseek/secret',
+    'POST /api/models',
+    'POST /api/models',
+  ]);
+  expect(writes[0].body).toMatchObject({ id: 'deepseek', credentialRef: 'secret:deepseek', baseUrl: 'https://api.deepseek.com/v1' });
+  expect(JSON.stringify(writes[0].body)).not.toContain('sk-test-secret');
+  expect(writes[1].body).toEqual({ value: 'sk-test-secret' });
+  expect(models.map((m) => m.modelId)).toEqual(['deepseek-chat', 'deepseek-reasoner']);
+  expect(container.textContent).toContain('Key …cret');
+  expect(container.textContent).not.toContain('sk-test-secret');
+});
+it('新需求：一句话生成方案，展示团队与任务，点一次开始执行', async () => {
+  const draft = {
+    kind: 'autoplan', goal: '写一份开业方案', summary: '先调研再写作',
+    planner: { connection: 'gw', model: 'gw-fast' },
+    team: [
+      { id: 'a1-research', name: '调研员', role: '调研客群', connectionId: 'gw', modelId: 'gw-fast', enabled: true },
+      { id: 'a1-writer', name: '撰稿人', role: '撰写方案', connectionId: 'gw', modelId: 'gw-fast', enabled: true },
+    ],
+    spec: {
+      id: 'auto-a1', title: '开业方案', goal: '写一份开业方案', acceptance: ['包含预算表'], maxCalls: 16,
+      agents: [{ id: 'a1-research', name: '调研员', connection: 'gw', role: 'member' }, { id: 'a1-writer', name: '撰稿人', connection: 'gw', role: 'lead' }],
+      slots: [{ id: 'notes', title: '调研笔记' }, { id: 'plan', title: '开业方案' }],
+      tasks: [
+        { id: 'research', title: '客群调研', owner: 'a1-research', produces: ['notes'], consumes: [] },
+        { id: 'write', title: '撰写方案', owner: 'a1-writer', produces: ['plan'], consumes: [{ slotId: 'notes', policy: 'latest' }] },
+      ],
+    },
+  };
+  let polls = 0;
+  const openBoard = vi.fn();
+  serve = (path) => {
+    if (path === '/api/autoplan/resources')
+      return [{ connection: 'gw', name: '网关', kind: 'chat-completions', type: 'api', models: [{ id: 'gw-fast', modelId: 'fast-1', name: 'fast-1' }] }];
+    if (path === '/api/catalog')
+      return { connections: [{ id: 'gw', name: '网关', kind: 'chat-completions', baseUrl: 'https://gw.invalid/v1', enabled: true }],
+        models: [{ id: 'gw-fast', name: 'fast-1', connectionId: 'gw', modelId: 'fast-1', enabled: true }], members: [], pools: [] };
+    if (path === '/api/autoplan') return { id: 'req-1', status: 'running', phase: 'sent', progressBytes: 0 };
+    if (path === '/api/autoplan/req-1') {
+      polls++;
+      return { request: { id: 'req-1', status: 'proposed', phase: 'finished', progressBytes: 2048, hasResult: true }, draft };
+    }
+    if (path === '/api/autoplan/req-1/start') return { planId: 'auto-a1', approvedCalls: 16 };
+    return {};
+  };
+  await render(<AutoplanPage workspace="w" openBoard={openBoard} openConnections={() => {}} />);
+  expect(button('生成方案').disabled).toBe(true);
+  await typeInto('#goal', '写一份开业方案');
+  await click(button('生成方案'));
+  expect(requests.find((r) => r.path === '/api/autoplan')?.body).toEqual({ goal: '写一份开业方案', connectionId: 'gw', modelId: 'gw-fast' });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(polls).toBeGreaterThan(0);
+  expect(container.textContent).toContain('调研员');
+  expect(container.textContent).toContain('需要 调研笔记');
+  expect(container.textContent).toContain('最多 16 次模型调用');
+  expect(requests.some((r) => r.path.endsWith('/start'))).toBe(false);
+  await click(button('开始执行'));
+  expect(requests.at(-1)).toMatchObject({ path: '/api/autoplan/req-1/start', method: 'POST', body: {} });
+  expect(openBoard).toHaveBeenCalledOnce();
 });
 it('在第二个网关验证框添加首个模型，取消或保存均回到原网关，未授权前不发请求', async () => {
   const connections = ['alpha', 'beta'].map((id) => ({
