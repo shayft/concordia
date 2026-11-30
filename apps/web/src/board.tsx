@@ -5,7 +5,8 @@ import type { Catalog } from '@concordia/protocol/connections';
 import type { Scheduler } from '../../../packages/core/src/workflow.ts';
 import { api, browserFetch, useAction, useResource } from './api.ts';
 import { InspectionPanel, type Inspection } from './inspection.tsx';
-import { Empty, Field, Modal, Notice } from './ui.tsx';
+import { Avatar, Empty, Field, Meter, Modal, Notice, PageHeader } from './ui.tsx';
+import { Icon, type IconName } from './icons.tsx';
 import type { Worktrees } from './worktrees.tsx';
 
 export type Board = ReturnType<Scheduler['board']>;
@@ -65,8 +66,11 @@ function TaskProgress({ taskId }: { taskId: string }) {
     return () => controller.abort();
   }, [taskId]);
   return (
-    <section>
-      <h3>最新进度</h3>
+    <section className="progress-block">
+      <h3>
+        <span className="pulse" aria-hidden="true" />
+        最新进度
+      </h3>
       <Notice error={error} />
       {text && <pre>{text}</pre>}
     </section>
@@ -128,21 +132,33 @@ function TaskDetails({
     .slice()
     .reverse();
   const slotName = (id: string) => board.slots.find((s) => s.id === id)?.title ?? id;
+
+  const ownerName = agent?.name ?? task.owner;
+  const questions = board.questions.filter((q) => q.taskId === task.id);
   return (
-    <Modal title={task.title} onClose={close}>
-      {task.description && <p>{task.description}</p>}
-      <div className="toolbar">
-        <span className="tag on">{labels[task.status]}</span>
-        <span>
-          {agent?.name ?? task.owner} · {task.id}
+    <Modal title={task.title} onClose={close} wide>
+      <div className="task-meta">
+        <span className={'tag status-' + task.status}>{labels[task.status]}</span>
+        <span className="owner-line">
+          {task.owner ? <Avatar id={task.owner} name={ownerName} size="sm" /> : <span className="avatar sm none" aria-hidden="true" />}
+          {ownerName} · {task.id}
         </span>
       </div>
-      {task.reason && <p className="notice">{task.reason}</p>}
-      <p>{waitSummary(task)}</p>
+      {task.description && <p className="lead">{task.description}</p>}
+      {task.reason && (
+        <div className="notice warn">
+          <Icon name="info" />
+          <p>{task.reason}</p>
+        </div>
+      )}
+      <p className="wait-line">
+        <Icon name="clock" />
+        {waitSummary(task)}
+      </p>
       {task.waitTime?.intervals.length > 0 && (
         <details>
           <summary>等待记录</summary>
-          <ul>
+          <ul className="timeline">
             {task.waitTime.intervals.map((period, index) => (
               <li key={index}>
                 {{ waiting:'等待依赖', ready:'就绪排队', review:'等待验收' }[period.kind]} ·{' '}
@@ -159,20 +175,28 @@ function TaskDetails({
         </details>
       )}
       {task.progressRef && <TaskProgress key={task.progressRef} taskId={task.id} />}
-      <div className="diff-grid">
+      <div className="io-grid">
         <div>
-          <strong>输入</strong>
+          <strong>
+            <Icon name="download" />
+            输入
+          </strong>
           {task.consumes.map((c) => (
             <p key={c.slotId}>
               {slotName(c.slotId)} · {c.policy === 'pinned' ? c.version : '最新版本'}
             </p>
           ))}
+          {!task.consumes.length && <p className="muted">无</p>}
         </div>
         <div>
-          <strong>交付项</strong>
+          <strong>
+            <Icon name="box" />
+            交付项
+          </strong>
           {task.produces.map((s) => (
             <p key={s}>{slotName(s)}</p>
           ))}
+          {!task.produces.length && <p className="muted">无</p>}
         </div>
       </div>
       <Notice
@@ -180,8 +204,11 @@ function TaskDetails({
         message={control.message || action.message}
       />
       {task.status === 'ready' && (
-        <section className="panel">
-          <h3>执行授权</h3>
+        <section className="panel authorize">
+          <h3>
+            <Icon name="shield" />
+            执行授权
+          </h3>
           <div className="form-grid">
             {!isCli && !simulation && (
               <Field name="maxCalls" label="本次 API 请求次数上限">
@@ -261,6 +288,7 @@ function TaskDetails({
                 }, '已启动模拟执行。')
               }
             >
+              <Icon name="play" />
               模拟执行
             </button>
             <button
@@ -301,24 +329,13 @@ function TaskDetails({
           </p>
         </section>
       )}
-      <div className="toolbar">
-        {['waiting', 'ready', 'running', 'decision', 'review'].includes(task.status) && (
-          <button disabled={control.busy} onClick={() => perform('pause')}>
-            暂停
-          </button>
-        )}
-        {['paused', 'decision'].includes(task.status) && (
-          <button disabled={control.busy} onClick={() => perform('resume')}>
-            恢复
-          </button>
-        )}
-        {task.status === 'failed' && (
-          <button disabled={control.busy} onClick={() => perform('retry')}>
-            手动重试
-          </button>
-        )}
-        {task.status === 'review' && (
-          <>
+      {task.status === 'review' && (
+        <section className="panel review-panel">
+          <h3>
+            <Icon name="checkCircle" />
+            验收此次交付
+          </h3>
+          <div className="toolbar">
             <p>待审执行 {task.reviewExecutionId}</p>
             {reviewedExecution !== task.reviewExecutionId && (
               <button onClick={() => setReviewedExecution(task.reviewExecutionId)}>核对此次待审执行</button>
@@ -329,32 +346,54 @@ function TaskDetails({
             <button disabled={control.busy || reviewedExecution !== task.reviewExecutionId} onClick={() => perform('rework')}>
               打回返工
             </button>
-          </>
-        )}
-        {!['cancelled', 'done', 'failed'].includes(task.status) && (
-          <button
-            className="danger"
-            disabled={control.busy}
-            onClick={() => (askCancel ? perform('cancel') : setAskCancel(true))}
-          >
-            {askCancel ? '确认取消本任务' : '取消任务'}
-          </button>
+          </div>
+        </section>
+      )}
+      <div className="control-row">
+        <div className="toolbar">
+          {['waiting', 'ready', 'running', 'decision', 'review'].includes(task.status) && (
+            <button disabled={control.busy} onClick={() => perform('pause')}>
+              <Icon name="pause" />
+              暂停
+            </button>
+          )}
+          {['paused', 'decision'].includes(task.status) && (
+            <button disabled={control.busy} onClick={() => perform('resume')}>
+              <Icon name="play" />
+              恢复
+            </button>
+          )}
+          {task.status === 'failed' && (
+            <button disabled={control.busy} onClick={() => perform('retry')}>
+              <Icon name="refresh" />
+              手动重试
+            </button>
+          )}
+          {!['cancelled', 'done', 'failed'].includes(task.status) && (
+            <button
+              className="danger"
+              disabled={control.busy}
+              onClick={() => (askCancel ? perform('cancel') : setAskCancel(true))}
+            >
+              {askCancel ? '确认取消本任务' : '取消任务'}
+            </button>
+          )}
+        </div>
+        {!['cancelled', 'done'].includes(task.status) && (
+          <div className="toolbar reassign">
+            <select aria-label="改派负责人" value={owner} onChange={(e) => setOwner(e.target.value)}>
+              {board.agents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+            <button disabled={control.busy || owner === task.owner} onClick={() => perform('reassign')}>
+              改派负责人
+            </button>
+          </div>
         )}
       </div>
-      {!['cancelled', 'done'].includes(task.status) && (
-        <div className="toolbar">
-          <select aria-label="改派负责人" value={owner} onChange={(e) => setOwner(e.target.value)}>
-            {board.agents.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
-          <button disabled={control.busy || owner === task.owner} onClick={() => perform('reassign')}>
-            改派负责人
-          </button>
-        </div>
-      )}
       <details>
         <summary>执行记录（{relevant.length}）</summary>
         {relevant.map((e) => (
@@ -365,12 +404,13 @@ function TaskDetails({
             <p>
               {new Date(e.started).toLocaleString()} · {e.calls} 次调用
             </p>
-            <p>{e.id}</p>
+            <p className="mono">{e.id}</p>
             <pre>{JSON.stringify({ inputs: e.inputs, outputs: e.outputs, usage: e.usage }, null, 2)}</pre>
           </div>
         ))}
       </details>
       <form
+        className="message-form"
         onSubmit={(e) => {
           e.preventDefault();
           void control.run(async () => {
@@ -385,44 +425,54 @@ function TaskDetails({
             id="taskMessage"
             value={message}
             maxLength={8000}
+            placeholder="补充说明、调整方向或回答疑问"
             onChange={(e) => setMessage(e.target.value)}
           />
         </Field>
-        <button disabled={control.busy || !message.trim()}>发送消息</button>
+        <button disabled={control.busy || !message.trim()}>
+          <Icon name="send" />
+          发送消息
+        </button>
       </form>
-      {board.questions
-        .filter((q) => q.taskId === task.id)
-        .map((q) => (
-          <div className="history" key={q.id}>
-            <strong>
-              {q.from} → {q.to}
-            </strong>
-            <p>{q.question}</p>
-            {q.answer && <p>答复：{q.answer}</p>}
-            {q.to === 'user' && q.status === 'open' && (
-              <>
-                <textarea
-                  aria-label={'答复 ' + q.question}
-                  value={answers[q.id] ?? ''}
-                  onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })}
-                />
-                <button
-                  disabled={control.busy || !answers[q.id]?.trim()}
-                  onClick={() =>
-                    void control.run(async () => {
-                      await api('questions/' + encodeURIComponent(q.id) + '/answer', 'POST', {
-                        answer: answers[q.id],
-                      });
-                      await refresh();
-                    })
-                  }
-                >
-                  回答问题
-                </button>
-              </>
-            )}
-          </div>
-        ))}
+      {questions.length > 0 && (
+        <section className="questions">
+          <h3>
+            <Icon name="message" />
+            提问与答复
+          </h3>
+          {questions.map((q) => (
+            <div className="history" key={q.id}>
+              <strong>
+                {q.from} → {q.to}
+              </strong>
+              <p>{q.question}</p>
+              {q.answer && <p>答复：{q.answer}</p>}
+              {q.to === 'user' && q.status === 'open' && (
+                <>
+                  <textarea
+                    aria-label={'答复 ' + q.question}
+                    value={answers[q.id] ?? ''}
+                    onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })}
+                  />
+                  <button
+                    disabled={control.busy || !answers[q.id]?.trim()}
+                    onClick={() =>
+                      void control.run(async () => {
+                        await api('questions/' + encodeURIComponent(q.id) + '/answer', 'POST', {
+                          answer: answers[q.id],
+                        });
+                        await refresh();
+                      })
+                    }
+                  >
+                    回答问题
+                  </button>
+                </>
+              )}
+            </div>
+          ))}
+        </section>
+      )}
     </Modal>
   );
 }
@@ -454,26 +504,29 @@ export function BoardPage({ openPlans, events }: { openPlans: () => void; events
   const tasks = filteredTasks(board?.tasks ?? [], owner);
   const blocking = board?.slots.find((slot) => slot.id === board.criticalSlot);
   const demo = () => setDialog('demo');
+  const used = board?.executions.reduce((sum, e) => sum + e.calls, 0) ?? 0;
+  const delivered = board?.tasks.filter((t) => t.status === 'done').length ?? 0;
+  const ownerName = (id: string) => board?.agents.find((a) => a.id === id)?.name;
   return (
     <>
-      <header className="page-title">
-        <div>
-          <h1>协作任务板</h1>
-          <p>{board?.spec?.goal || '查看成员分工、输入依赖与当前交付版本。'}</p>
-        </div>
-        <div className="actions">
-          <button onClick={demo}>运行固定模拟</button>
-          <button className="primary" onClick={openPlans}>
-            工作流计划
-          </button>
-        </div>
-      </header>
+      <PageHeader title="协作任务板" eyebrow="协作" description={board?.spec?.goal || '查看成员分工、输入依赖与当前交付版本。'}>
+        <button onClick={demo}>
+          <Icon name="play" />
+          运行固定模拟
+        </button>
+        <button className="primary" onClick={openPlans}>
+          工作流计划
+        </button>
+      </PageHeader>
       <Notice error={error || action.error} message={action.message} />
       {board?.spec ? (
         <>
           {board.stoppedPools.map((pool) => (
-            <div key={pool} className="notice">
-              <strong>额度池已暂停 · {pool}</strong>{' '}
+            <div key={pool} className="notice warn">
+              <Icon name="pause" />
+              <p>
+                <strong>额度池已暂停 · {pool}</strong>
+              </p>
               <button
                 disabled={action.busy}
                 onClick={() =>
@@ -488,27 +541,41 @@ export function BoardPage({ openPlans, events }: { openPlans: () => void; events
             </div>
           ))}
           <section className="summary-band">
-            <div>
-              <span>当前需求</span>
+            <div className="stat">
+              <span className="stat-label">
+                <Icon name="target" />
+                当前需求
+              </span>
               <h2>{board.spec.title}</h2>
               <p>
                 修订 {board.revision} · {board.tasks.length} 项任务
               </p>
+              <Meter value={delivered} max={board.tasks.length || 1} tone={undefined} />
+              <small className="stat-foot">已交付 {delivered} / {board.tasks.length}</small>
             </div>
-            <div>
-              <span>调用预算</span>
-              <strong>
-                {board.executions.reduce((sum, e) => sum + e.calls, 0)} / {board.spec.maxCalls}
+            <div className="stat">
+              <span className="stat-label">
+                <Icon name="gauge" />
+                调用预算
+              </span>
+              <strong className="stat-value">
+                {used} / {board.spec.maxCalls}
               </strong>
+              <Meter value={used} max={board.spec.maxCalls} />
+              <small className="stat-foot">按执行累计的模型调用次数</small>
             </div>
-            <div>
-              <span>优先交付</span>
-              <strong>{blocking?.title ?? '无可单项解锁的输入'}</strong>
+            <div className="stat">
+              <span className="stat-label">
+                <Icon name="flag" />
+                优先交付
+              </span>
+              <strong className="stat-value text">{blocking?.title ?? '无可单项解锁的输入'}</strong>
               {blocking && <p>可解除 {blocking.unblocks} 项任务的等待</p>}
             </div>
           </section>
-          <div className="toolbar">
-            <label>
+          <div className="toolbar board-toolbar">
+            <label className="filter">
+              <Icon name="users" />
               负责人{' '}
               <select value={owner} onChange={(e) => setOwner(e.target.value)}>
                 <option value="">全部成员</option>
@@ -520,54 +587,91 @@ export function BoardPage({ openPlans, events }: { openPlans: () => void; events
                 ))}
               </select>
             </label>
-            {owner && <button onClick={() => setOwner('')}>清除筛选</button>}
-            <button onClick={() => setDialog('dispatch')}>授权并发派发</button>
-            <button onClick={() => { setExpected(board.acceptanceCandidate); setDialog('accept'); }}>验收主卡</button>
+            {owner && <button className="text-button" onClick={() => setOwner('')}>清除筛选</button>}
+            <span className="spacer" />
+            <button onClick={() => setDialog('dispatch')}>
+              <Icon name="send" />
+              授权并发派发
+            </button>
+            <button onClick={() => { setExpected(board.acceptanceCandidate); setDialog('accept'); }}>
+              <Icon name="flag" />
+              验收主卡
+            </button>
             <button className="danger" onClick={() => setDialog('stop')}>
+              <Icon name="stop" />
               全局停止
             </button>
           </div>
           <ProposalReview key={board.spec.id} proposals={board.proposals ?? []} refresh={reload} />
           <div className="kanban">
-            {(Object.keys(columns) as (keyof typeof columns)[]).map((col) => (
-              <section key={col} className={'lane ' + col}>
-                <h2>
-                  {columns[col]} <span>{tasks.filter((t) => t.column === col).length}</span>
-                </h2>
-                {tasks
-                  .filter((t) => t.column === col)
-                  .map((t) => (
-                    <button className="card" key={t.id} onClick={() => void openTask(t.id)}>
-                      <span className={'tag status-' + t.status}>{labels[t.status]}</span>
+            {(Object.keys(columns) as (keyof typeof columns)[]).map((col) => {
+              const laneTasks = tasks.filter((t) => t.column === col);
+              return (
+                <section key={col} className={'lane ' + col}>
+                  <h2>
+                    <i className="lane-dot" aria-hidden="true" />
+                    {columns[col]} <span>{laneTasks.length}</span>
+                  </h2>
+                  {laneTasks.map((t) => (
+                    <button className="card" data-status={t.status} key={t.id} onClick={() => void openTask(t.id)}>
+                      <span className="card-top">
+                        <span className={'tag status-' + t.status}>{labels[t.status]}</span>
+                        <span className="card-id">{t.id}</span>
+                      </span>
                       <strong>{t.title}</strong>
-                      <small>{board.agents.find((a) => a.id === t.owner)?.name || '未分配'}</small>
-                      {(t.status === 'waiting' || t.status === 'ready') && <small>{waitSummary(t)}</small>}
-                      {t.missing.length > 0 && (
-                        <small>
-                          等待{' '}
-                          {t.missing
-                            .map((id) => board.slots.find((s) => s.id === id)?.title ?? id)
-                            .join('、')}
+                      <span className="card-owner">
+                        {t.owner ? (
+                          <Avatar id={t.owner} name={ownerName(t.owner)} size="sm" />
+                        ) : (
+                          <span className="avatar sm none" aria-hidden="true" />
+                        )}
+                        <small>{ownerName(t.owner) || '未分配'}</small>
+                      </span>
+                      {(t.status === 'waiting' || t.status === 'ready') && (
+                        <small className="card-meta">
+                          <Icon name="clock" />
+                          <span>{waitSummary(t)}</span>
                         </small>
                       )}
-                      {t.reason && <small>{t.reason}</small>}
+                      {t.missing.length > 0 && (
+                        <small className="card-meta warn">
+                          <Icon name="download" />
+                          <span>
+                            等待{' '}
+                            {t.missing
+                              .map((id) => board.slots.find((s) => s.id === id)?.title ?? id)
+                              .join('、')}
+                          </span>
+                        </small>
+                      )}
+                      {t.reason && <small className="card-meta">{t.reason}</small>}
                     </button>
                   ))}
-              </section>
-            ))}
+                  {!laneTasks.length && <p className="lane-empty">暂无任务</p>}
+                </section>
+              );
+            })}
           </div>
           <details className="panel">
             <summary>验收条件与交付版本（{board.versions.length}）</summary>
-            <ul>
-              {board.spec.acceptance.map((a) => (
-                <li key={a}>{a}</li>
-              ))}
-            </ul>
+            {board.spec.acceptance.length > 0 && (
+              <ul className="checklist">
+                {board.spec.acceptance.map((a) => (
+                  <li key={a}>{a}</li>
+                ))}
+              </ul>
+            )}
             {board.versions.map((v) => (
-              <div className="history" key={v.id}>
-                <strong>
-                  {board.slots.find((s) => s.id === v.slotId)?.title ?? v.slotId} · v{v.number}
-                </strong>
+              <div className="history version" key={v.id}>
+                <div>
+                  <strong>
+                    {board.slots.find((s) => s.id === v.slotId)?.title ?? v.slotId} · v{v.number}
+                  </strong>
+                  <p>
+                    {v.kind === 'git_commit' ? 'Git 提交' : '文本'} · {v.stale ? '基于旧版本' : '有效'} ·{' '}
+                    {v.id}
+                  </p>
+                </div>
                 <button
                   className="text-button"
                   onClick={() =>
@@ -578,10 +682,6 @@ export function BoardPage({ openPlans, events }: { openPlans: () => void; events
                 >
                   查看交付物
                 </button>
-                <p>
-                  {v.kind === 'git_commit' ? 'Git 提交' : '文本'} · {v.stale ? '基于旧版本' : '有效'} ·{' '}
-                  {v.id}
-                </p>
               </div>
             ))}
             {board.acceptance && <pre>{JSON.stringify(board.acceptance, null, 2)}</pre>}
@@ -590,8 +690,11 @@ export function BoardPage({ openPlans, events }: { openPlans: () => void; events
             <details className="panel">
               <summary>交接消息（{board.messages.length}）</summary>
               {board.messages.map((m) => (
-                <p key={m.id}>
-                  {m.from} → {m.to} · {m.message}
+                <p key={m.id} className="handoff">
+                  <span>
+                    {m.from} → {m.to}
+                  </span>{' '}
+                  · {m.message}
                 </p>
               ))}
             </details>
@@ -600,17 +703,17 @@ export function BoardPage({ openPlans, events }: { openPlans: () => void; events
       ) : (
         board && (
           <section className="surface">
-            <Empty>
+            <Empty icon="board">
               <strong>工作区尚无任务</strong>
               <p>从计划模板开始，或使用假 Agent 演示完整流程。</p>
-              <button onClick={openPlans}>创建计划</button>
+              <button className="primary" onClick={openPlans}>创建计划</button>
             </Empty>
           </section>
         )
       )}
       {version && (
-        <Modal title="交付物版本" onClose={() => setVersion(undefined)}>
-          <p>{version.id}</p>
+        <Modal title="交付物版本" wide onClose={() => setVersion(undefined)}>
+          <p className="mono muted">{version.id}</p>
           <pre>{version.content}</pre>
           <details>
             <summary>来源版本</summary>
@@ -634,21 +737,26 @@ export function BoardPage({ openPlans, events }: { openPlans: () => void; events
           }
           onClose={() => setDialog(undefined)}
         >
-          <p>
-            {
+          <div className="confirm">
+            <span className={'confirm-icon' + (dialog === 'stop' ? ' danger' : '')}>
+              <Icon name={{ demo: 'play', dispatch: 'send', stop: 'stop', accept: 'flag' }[dialog] as IconName} />
+            </span>
+            <p>
               {
-                demo: '用假 Agent 运行「按负责人筛选」工作流，不调用真实模型。',
-                dispatch: '批准本次派发中的真实模型调用。实际费用取决于所选连接。',
-                stop: '取消当前工作区全部未结束任务并终止在途执行；已发出的调用可能已经计费。',
-                accept: '按当前交付物版本快照检查验收条件。',
-              }[dialog]
-            }
-          </p>
-          {dialog === 'accept' && (expected ? <div>
+                {
+                  demo: '用假 Agent 运行「按负责人筛选」工作流，不调用真实模型。',
+                  dispatch: '批准本次派发中的真实模型调用。实际费用取决于所选连接。',
+                  stop: '取消当前工作区全部未结束任务并终止在途执行；已发出的调用可能已经计费。',
+                  accept: '按当前交付物版本快照检查验收条件。',
+                }[dialog]
+              }
+            </p>
+          </div>
+          {dialog === 'accept' && (expected ? <div className="snapshot">
             <p>计划 {expected.planId} · 修订 {expected.revision}</p>
             <p>交付物版本</p><pre>{JSON.stringify(expected.versions, null, 2)}</pre>
             <p>已审执行</p><pre>{JSON.stringify(expected.executions, null, 2)}</pre>
-          </div> : <p>{board?.acceptanceBlocker ?? '尚无可验收的快照'}</p>)}
+          </div> : <p className="muted">{board?.acceptanceBlocker ?? '尚无可验收的快照'}</p>)}
           {dialog === 'dispatch' && <ApprovalDetails approval={approval}/>}
           {dialog === 'dispatch' && (
             <Field name="callBudget" label="本次调用上限">

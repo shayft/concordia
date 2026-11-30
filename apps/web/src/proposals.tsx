@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Scheduler } from '../../../packages/core/src/workflow.ts';
 import { api, useAction } from './api.ts';
 import { Modal, Notice } from './ui.tsx';
+import { Icon } from './icons.tsx';
 
 type Preview = ReturnType<Scheduler['previewProposal']>;
 const status = { pending: '待决定', approved: '已批准', rejected: '已拒绝' };
@@ -24,11 +25,18 @@ export function ProposalReview({ proposals, refresh }: {
   }
   const task = preview?.diff?.spec.tasks.find(t => t.id === preview.proposal.action.taskId);
   const previous = preview?.diff?.taskChanges.find(c => c.id === task?.id)?.before;
-  return <section className="panel">
-    <h2>分工提议</h2>
-    {proposals.map(p => <div key={p.id}>
-      <strong>{p.action.type === 'create_task' ? '新增' : '改派'} · {p.action.taskId}</strong>
-      {' → '}{p.action.assignee}{' · '}{status[p.status]}{' '}
+  return <section className="panel proposals">
+    <div className="panel-head">
+      <span className="panel-icon accent"><Icon name="users" /></span>
+      <div>
+        <h2>分工提议</h2>
+        <p className="section-hint">负责人在执行中提出的新增或改派，批准前可预览差异。</p>
+      </div>
+    </div>
+    {proposals.map(p => <div key={p.id} className="proposal-row">
+      <span className={'tag ' + (p.status === 'pending' ? 'status-decision' : p.status === 'approved' ? 'on' : 'off')}>{status[p.status]}</span>
+      <span><strong>{p.action.type === 'create_task' ? '新增' : '改派'} · {p.action.taskId}</strong>
+      {' → '}{p.action.assignee}</span>
       {p.status === 'pending' && <button disabled={action.busy}
         onClick={() => void action.run(() => load(p.id))}>预览提议</button>}
     </div>)}

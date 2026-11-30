@@ -3,6 +3,7 @@ import type { PlanningRequest } from '@concordia/protocol/planning';
 import type { PlanPreview, WorkflowSpec } from '@concordia/protocol/workflow';
 import { api, useAction, useResource } from './api.ts';
 import { Notice } from './ui.tsx';
+import { Icon } from './icons.tsx';
 
 export type PlanningResult = { spec: WorkflowSpec; preview: PlanPreview | null };
 const statusLabels = { running: '生成中', proposed: '草案待查看', cancelled: '已取消', failed: '生成失败', interrupted: '服务中断' };
@@ -26,12 +27,21 @@ export function PlanningHistory({ workspace, refreshKey, onLoad }: {
   const rows = Array.isArray(data) ? data : [];
   if (!rows.length && !error) return null;
   return <section className="panel" aria-label="规划请求">
-    <h2>规划请求</h2>
+    <div className="panel-head">
+      <span className="panel-icon accent"><Icon name="sparkle" /></span>
+      <div>
+        <h2>规划请求</h2>
+        <p className="section-hint">离开页面后仍在后台运行，可单独取消或载入生成的草案。</p>
+      </div>
+    </div>
     <Notice error={error || action.error}/>
-    {rows.map((row) => <article key={row.id}>
-      <p><strong>{row.member} · {statusLabels[row.status]}</strong> · {new Date(row.started).toLocaleString()}</p>
-      <p>{row.status === 'running' && phaseLabels[row.phase] + ' · '}已记录回复 {row.progressBytes} 字节
-        {row.memberIds.length > 0 && ' · 参与岗位 ' + row.memberIds.join('、')}</p>
+    {rows.map((row) => <article key={row.id} className={'planning-row ' + row.status}>
+      {row.status === 'running' && <span className="spinner" aria-hidden="true" />}
+      <div className="planning-info">
+        <p><strong>{row.member} · {statusLabels[row.status]}</strong> · {new Date(row.started).toLocaleString()}</p>
+        <p className="muted">{row.status === 'running' && phaseLabels[row.phase] + ' · '}已记录回复 {row.progressBytes} 字节
+          {row.memberIds.length > 0 && ' · 参与岗位 ' + row.memberIds.join('、')}</p>
+      </div>
       {row.status === 'running' && <button disabled={action.busy} onClick={() => void action.run(async () => {
         await api(path + '/' + encodeURIComponent(row.id) + '/cancel', 'POST', {});
         await reload();

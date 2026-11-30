@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { api, useAction, useResource } from './api.ts';
 import { Delivery } from './delivery.tsx';
-import { Empty, Field, Modal, Notice } from './ui.tsx';
+import { Empty, Field, Modal, Notice, PageHeader } from './ui.tsx';
+import { Icon } from './icons.tsx';
 
 type Command = { name: string; executable: string; args: string[] };
 type Project = {
@@ -122,51 +123,62 @@ export function WorktreesPage() {
   }
   return (
     <>
-      <header className="page-title">
-        <div>
-          <h1>代码与联调</h1>
-          <p>按交付版本组装独立 worktree，审查命令与合并差异。</p>
-        </div>
+      <PageHeader title="代码与联调" eyebrow="协作" description="按交付版本组装独立 worktree，审查命令与合并差异。">
         <button className="primary" onClick={() => setEditing(null)}>
-          ＋ 注册项目
+          <span className="glyph">＋</span> 注册项目
         </button>
-      </header>
+      </PageHeader>
       <Delivery />
       <Notice error={state.error || board.error || feedback.error} message={feedback.message} />
-      <div className="toolbar">
-        <label>
-          Git 项目{' '}
-          <select
-            value={selectedProject?.id ?? ''}
-            onChange={(e) => {
-              setProjectId(e.target.value);
-              setSelected([]);
-              setReview('');
-            }}
-          >
-            <option value="" disabled>
-              选择项目
-            </option>
-            {state.data?.projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.id}
+      <div className="section-title">
+        <h2>已注册的项目</h2>
+        <div className="toolbar">
+          <label className="filter">
+            <Icon name="folder" />
+            Git 项目{' '}
+            <select
+              value={selectedProject?.id ?? ''}
+              onChange={(e) => {
+                setProjectId(e.target.value);
+                setSelected([]);
+                setReview('');
+              }}
+            >
+              <option value="" disabled>
+                选择项目
               </option>
-            ))}
-          </select>
-        </label>
+              {state.data?.projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.id}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
       </div>
       {selectedProject ? (
         <>
-          <section className="panel">
-            <div className="section-head flush">
-              <h2>{selectedProject.id}</h2>
+          <section className="panel project">
+            <div className="panel-head">
+              <span className="panel-icon">
+                <Icon name="folder" />
+              </span>
+              <div>
+                <h2>{selectedProject.id}</h2>
+                <p className="record-detail">
+                  <code>{selectedProject.repository}</code>
+                  <span className="chip">
+                    <Icon name="branch" />
+                    目标分支 {selectedProject.targetBranch}
+                  </span>
+                  <span className={'tag ' + (selectedProject.writeEnabled ? 'on' : 'off')}>
+                    {selectedProject.writeEnabled ? '已授权写入' : '只读'}
+                  </span>
+                </p>
+              </div>
               <button onClick={() => setEditing(selectedProject)}>编辑项目授权</button>
             </div>
-            <p className="muted">
-              {selectedProject.repository} · 目标分支 {selectedProject.targetBranch} ·{' '}
-              {selectedProject.writeEnabled ? '已授权写入' : '只读'}
-            </p>
-            <div className="toolbar">
+            <div className="toolbar create-tree">
               <select
                 aria-label="需要独立工作树的任务"
                 value={task}
@@ -187,26 +199,32 @@ export function WorktreesPage() {
                   }, '已创建任务 worktree。')
                 }
               >
+                <Icon name="branch" />
                 创建成员 worktree
               </button>
+              {!selectedProject.writeEnabled && <span className="muted small">项目授权写入后才能创建成员 worktree。</span>}
             </div>
           </section>
           <section className="surface">
             <div className="section-head">
               <h2>工作树与提交</h2>
-              <span>{trees.length} 项</span>
+              <span className="count">{trees.length} 项</span>
             </div>
-            {!trees.length && <Empty>此项目尚无平台创建的 worktree。</Empty>}
+            {!trees.length && <Empty icon="branch">此项目尚无平台创建的 worktree。</Empty>}
             {trees.map((t) => (
               <article className="record" key={t.id}>
+                <div className={'mark ' + (t.kind === 'member' ? 'member-tree' : 'integration')} aria-hidden="true">
+                  <Icon name={t.kind === 'member' ? 'branch' : 'merge'} />
+                </div>
                 <div className="record-info">
                   <h3>
                     {t.branch} <small className="tag">{t.kind === 'member' ? '成员' : '联调'}</small>
                   </h3>
-                  <p>
-                    {t.path} · {t.sha?.slice(0, 12) ?? t.status}
+                  <p className="record-detail">
+                    <code>{t.path}</code>
+                    <span className="chip mono">{t.sha?.slice(0, 12) ?? t.status}</span>
                   </p>
-                  {t.conflicts?.length > 0 && <p>冲突文件：{t.conflicts.join('、')}</p>}
+                  {t.conflicts?.length > 0 && <p className="conflict">冲突文件：{t.conflicts.join('、')}</p>}
                   {t.kind === 'member' && t.sha && t.publishedShas?.includes(t.sha) && (
                     <label className="check">
                       <input
@@ -232,7 +250,7 @@ export function WorktreesPage() {
                       </button>
                       {t.publishedShas?.length > 0 && (
                         <form
-                          className="actions"
+                          className="actions inline-form"
                           key={t.publishedShas[0]}
                           onSubmit={(event) => {
                             event.preventDefault();
@@ -240,7 +258,7 @@ export function WorktreesPage() {
                           }}
                         >
                           <label>
-                            已发布版本{' '}
+                            <span className="sr-only">已发布版本</span>
                             <select name="sha" defaultValue={t.publishedShas[0]}>
                               {t.publishedShas.map((sha) => (
                                 <option key={sha} value={sha}>{sha.slice(0, 12)}</option>
@@ -290,43 +308,57 @@ export function WorktreesPage() {
                 </div>
               </article>
             ))}
+            <div className="selection-bar">
+              <p>
+                {selected.length > 0 ? (
+                  <>
+                    所选快照：<span className="mono">{selected.map((s) => s.sha.slice(0, 12)).join(' · ')}</span>{' '}
+                    <button className="text-button" onClick={() => setSelected([])}>清除选择</button>
+                  </>
+                ) : (
+                  <span className="muted">勾选成员已发布的提交，组装联调分支。</span>
+                )}
+              </p>
+              <button
+                className={selected.length ? 'primary' : undefined}
+                disabled={!selected.length || feedback.busy}
+                onClick={() =>
+                  void feedback.run(async () => {
+                    await mutate('integrate', { projectId: selectedProject.id, snapshot: selected });
+                    setSelected([]);
+                  }, '已按所选版本创建联调记录。')
+                }
+              >
+                <Icon name="merge" />
+                按所选提交联调（{selected.length}）
+              </button>
+            </div>
           </section>
-          {selected.length > 0 && (
-            <p className="help">
-              所选快照：{selected.map((s) => s.sha.slice(0, 12)).join(' · ')}{' '}
-              <button onClick={() => setSelected([])}>清除选择</button>
-            </p>
-          )}
-          <button
-            disabled={!selected.length || feedback.busy}
-            onClick={() =>
-              void feedback.run(async () => {
-                await mutate('integrate', { projectId: selectedProject.id, snapshot: selected });
-                setSelected([]);
-              }, '已按所选版本创建联调记录。')
-            }
-          >
-            按所选提交联调（{selected.length}）
-          </button>
         </>
       ) : (
         state.data && (
           <section className="surface">
-            <Empty>注册本地 Git 项目，指定目标分支和允许执行的命令。</Empty>
+            <Empty icon="folder">注册本地 Git 项目，指定目标分支和允许执行的命令。</Empty>
           </section>
         )
       )}
-      <section className="surface space-top">
+      <section className="surface">
         <div className="section-head">
           <h2>待审批</h2>
+          <span className="count">
+            {state.data?.approvals.filter((a) => trees.some((t) => t.id === a.treeId)).length ?? 0} 项
+          </span>
         </div>
         {state.data?.approvals
           .filter((a) => trees.some((t) => t.id === a.treeId))
           .map((a) => (
             <article className="record" key={a.id}>
+              <div className={'mark ' + (a.kind === 'merge' ? 'integration' : 'command')} aria-hidden="true">
+                <Icon name={a.kind === 'merge' ? 'merge' : 'terminal'} />
+              </div>
               <div className="record-info">
                 <h3>{a.kind === 'merge' ? '合并联调分支' : a.name ? '运行 ' + a.name : '运行项目命令'}</h3>
-                <p>
+                <p className="mono">
                   {a.sha} · {a.treeId}
                 </p>
                 {a.diagnostic && <Notice error={a.diagnostic} />}
@@ -337,16 +369,19 @@ export function WorktreesPage() {
             </article>
           ))}
         {state.data && !state.data.approvals.some((a) => trees.some((t) => t.id === a.treeId)) && (
-          <Empty>暂无待审批操作。</Empty>
+          <Empty icon="shield">暂无待审批操作。</Empty>
         )}
       </section>
       {state.data?.issues
         ?.filter((i) => i.projectId === selectedProject?.id)
         .map((i) => (
           <div key={i.id} className="notice error">
-            <strong>联调冲突</strong>
-            <p>{i.paths.join('、')}</p>
-            <p>已通知 {i.taskIds.join('、')}</p>
+            <Icon name="alert" />
+            <div>
+              <strong>联调冲突</strong>
+              <p>{i.paths.join('、')}</p>
+              <p>已通知 {i.taskIds.join('、')}</p>
+            </div>
           </div>
         ))}
       {selectedProject && (
@@ -359,7 +394,7 @@ export function WorktreesPage() {
                 <strong>
                   {r.name ?? '合并'} · {r.status}
                 </strong>
-                <p>{r.treeId}</p>
+                <p className="mono">{r.treeId}</p>
                 {r.result != null && <pre>{JSON.stringify(r.result, null, 2)}</pre>}
                 {r.status === 'running' && (
                   <button
@@ -379,9 +414,10 @@ export function WorktreesPage() {
       )}
       <Notice error={cancel.error} />
       {review && (
-        <p role="status" className="notice">
-          {review}
-        </p>
+        <div role="status" className="notice success">
+          <Icon name="checkCircle" />
+          <p>{review}</p>
+        </div>
       )}
       {editing !== undefined && (
         <Modal title={editing ? '编辑项目授权' : '注册 Git 项目'} onClose={() => setEditing(undefined)}>
@@ -424,7 +460,10 @@ export function WorktreesPage() {
               </label>
               <Notice error={feedback.error} />
               <div className="modal-actions">
-                <button>保存授权</button>
+                <button type="button" onClick={() => setEditing(undefined)}>
+                  取消
+                </button>
+                <button className="primary">保存授权</button>
               </div>
             </fieldset>
           </form>
@@ -433,13 +472,14 @@ export function WorktreesPage() {
       {memberDiff && (
         <Modal
           title={memberDiff.sha ? '已发布提交差异' : '未提交的工作树差异'}
+          wide
           onClose={() => setMemberDiff(undefined)}
         >
-          <p>
+          <p className="mono muted">
             工作树 {memberDiff.treeId} · 基线 {memberDiff.baseSha}
           </p>
-          {memberDiff.sha && <p>发布提交 {memberDiff.sha}</p>}
-          <pre>{memberDiff.diff || '没有已跟踪文件的差异。'}</pre>
+          {memberDiff.sha && <p className="mono muted">发布提交 {memberDiff.sha}</p>}
+          <pre className="diff">{memberDiff.diff || '没有已跟踪文件的差异。'}</pre>
           {memberDiff.untracked.length > 0 && (
             <>
               <h3>未跟踪的文件</h3>
@@ -455,9 +495,10 @@ export function WorktreesPage() {
       {inspect && (
         <Modal
           title={inspect.kind === 'merge' ? '审查合并差异' : '审批项目命令'}
+          wide={inspect.kind === 'merge'}
           onClose={() => setInspect(undefined)}
         >
-          <p>提交 {inspect.sha}</p>
+          <p className="mono muted">提交 {inspect.sha}</p>
           {inspect.kind === 'merge' && (
             <>
               <p>目标基线 {inspect.targetSha ?? '未知'}</p>
@@ -488,7 +529,7 @@ export function WorktreesPage() {
               )}
             </>
           )}
-          <pre>
+          <pre className={inspect.kind === 'merge' ? 'diff' : undefined}>
             {inspect.kind === 'merge'
               ? inspect.diff
               : JSON.stringify([inspect.executable, ...(inspect.args ?? [])], null, 2)}
@@ -546,7 +587,12 @@ export function WorktreesPage() {
       )}
       {removing && (
         <Modal title="清理工作树" onClose={() => setRemoving(undefined)}>
-          <p>将移除 {removing.path}。平台创建的分支保留。</p>
+          <div className="confirm">
+            <span className="confirm-icon danger">
+              <Icon name="alert" />
+            </span>
+            <p>将移除 {removing.path}。平台创建的分支保留。</p>
+          </div>
           <Notice error={feedback.error} />
           <div className="modal-actions">
             <button onClick={() => setRemoving(undefined)}>取消</button>

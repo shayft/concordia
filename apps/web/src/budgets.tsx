@@ -2,7 +2,16 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { BudgetLimit, BudgetReport, BudgetScope } from '@concordia/protocol/budgets';
 import type { Catalog } from '@concordia/protocol/connections';
 import { api, useAction, useResource } from './api.ts';
-import { Empty, Field, Modal, Notice } from './ui.tsx';
+import { Empty, Field, Meter, Modal, Notice, PageHeader } from './ui.tsx';
+import { Icon, type IconName } from './icons.tsx';
+
+const scopeIcons: Record<BudgetScope, IconName> = {
+  global: 'globe',
+  workspace: 'folder',
+  member: 'users',
+  connection: 'plug',
+  pool: 'layers',
+};
 
 const scopes: Record<BudgetScope, string> = {
   global: '全局',
@@ -77,13 +86,12 @@ export function BudgetsPage({ workspace, events }: { workspace?: Workspace; even
   }
   return (
     <>
-      <header className="page-title">
-        <div>
-          <h1>调用预算</h1>
-          <p>按作用范围限制累计消耗和同时运行数，多层预算共同生效。</p>
-        </div>
-        <button onClick={() => void reload()}>刷新用量</button>
-      </header>
+      <PageHeader title="调用预算" eyebrow="治理" description="按作用范围限制累计消耗和同时运行数，多层预算共同生效。">
+        <button onClick={() => void reload()}>
+          <Icon name="refresh" />
+          刷新用量
+        </button>
+      </PageHeader>
       <nav className="tabs" aria-label="限额范围">
         {(Object.keys(scopes) as BudgetScope[]).map((k) => (
           <button key={k} aria-current={k === scope ? 'page' : undefined} onClick={() => setScope(k)}>
@@ -98,26 +106,37 @@ export function BudgetsPage({ workspace, events }: { workspace?: Workspace; even
       <section className="surface">
         <div className="section-head">
           <h2>{scopes[scope]}预算</h2>
+          <span className="count">{entities.length} 项</span>
         </div>
         {entities.map((entry) => {
           const current = limitFor(entry.id),
             usage = report?.usage.find((u) => u.scope === scope && u.id === entry.id);
+          const counters = [
+            ['调用', usage?.calls ?? 0, current?.maxCalls],
+            ['token', usage?.tokens ?? 0, current?.maxTokens],
+            ['在途', usage?.active ?? 0, current?.maxConcurrent],
+          ] as const;
           return (
-            <article key={entry.id} className="record">
+            <article key={entry.id} className="record budget-record">
+              <div className="mark" aria-hidden="true">
+                <Icon name={scopeIcons[scope]} />
+              </div>
               <div className="record-info">
-                <h3>{entry.name}</h3>
-                <p>{entry.id}</p>
-                <div className="budget-counters">
-                  <span>
-                    调用 <b>{report ? (usage?.calls ?? 0) : '—'}</b> / {report ? (current?.maxCalls ?? '不限') : '—'}
+                <h3>
+                  {entry.name}
+                  {current && <span className="tag on">已设上限</span>}
+                </h3>
+                <p className="mono">{entry.id}</p>
+              </div>
+              <div className="budget-counters">
+                {counters.map(([label, used, max]) => (
+                  <span key={label} className="counter">
+                    <span className="counter-text">
+                      {label} <b>{report ? used : '—'}</b> / {report ? (max ?? '不限') : '—'}
+                    </span>
+                    <Meter value={used} max={report ? max : undefined} />
                   </span>
-                  <span>
-                    token <b>{report ? (usage?.tokens ?? 0) : '—'}</b> / {report ? (current?.maxTokens ?? '不限') : '—'}
-                  </span>
-                  <span>
-                    在途 <b>{report ? (usage?.active ?? 0) : '—'}</b> / {report ? (current?.maxConcurrent ?? '不限') : '—'}
-                  </span>
-                </div>
+                ))}
               </div>
               <button
                 disabled={!report}
@@ -131,9 +150,10 @@ export function BudgetsPage({ workspace, events }: { workspace?: Workspace; even
             </article>
           );
         })}
-        {!entities.length && <Empty>此范围尚无可配置的对象。</Empty>}
+        {!entities.length && <Empty icon="gauge">此范围尚无可配置的对象。</Empty>}
       </section>
-      <p className="help">
+      <p className="help cost-hint">
+        <Icon name="info" />
         API 按实际发出的请求计次，CLI 按启动次数计次。token 包含输入与输出；供应方未返回用量时保留估计值。
       </p>
       {selected && (
@@ -170,7 +190,7 @@ export function BudgetsPage({ workspace, events }: { workspace?: Workspace; even
             </fieldset>
           </form>
           {limit && (
-            <div className="toolbar">
+            <div className="toolbar danger-zone">
               <button
                 type="button"
                 className="danger"

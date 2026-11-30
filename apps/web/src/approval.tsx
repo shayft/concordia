@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { PlanningMember } from '@concordia/protocol/planning';
 import { api } from './api.ts';
 import { Notice } from './ui.tsx';
+import { Icon } from './icons.tsx';
 
 type Route = { connection: string; protocol: string; member?: string; destination: string; model: string; credentials: string[]; permissions: string; pool: string; individual?: boolean; outputLimit?: {field: string; tokens: number} };
 interface Preview { policy?: { limits: {scope:string; id:string; max_calls:number|null; max_tokens:number|null; max_concurrent:number|null}[] }; stamp: string; routes: Route[]; simulated?: string[]; roster?: PlanningMember[]; revision: number }
@@ -26,10 +27,15 @@ export function useApproval(selection?: Selection) {
   return { ...(loaded?.key === key ? loaded : {}), reload: () => setAttempt((n) => n + 1) };
 }
 export function ApprovalDetails({ approval }: { approval: ReturnType<typeof useApproval> }) {
-  return <section className="surface compact">
-    <strong>本次调用使用的配置</strong>
-    {approval.preview?.routes.map((route, i) => <p key={i}>
-      {route.member && route.member + ' · '}{route.connection} · {route.protocol} · {route.model}<br/>
+  return <section className="surface compact approval">
+    <div className="approval-head">
+      <Icon name="shield" />
+      <strong>本次调用使用的配置</strong>
+      <button type="button" className="text-button" onClick={approval.reload}>刷新调用信息</button>
+    </div>
+    {!approval.preview && !approval.error && <p className="muted small">正在读取调用信息…</p>}
+    {approval.preview?.routes.map((route, i) => <p key={i} className="route">
+      <span className="route-main">{route.member && route.member + ' · '}{route.connection} · {route.protocol} · {route.model}</span><br/>
       {route.individual && 'CLI 须逐卡批准 · '}{route.destination} · {route.permissions} · 额度池 {route.pool}
       {route.outputLimit && <><br/>输出上限 {route.outputLimit.field} = {route.outputLimit.tokens}</>}
       {route.credentials.length > 0 && <><br/>凭据引用 {route.credentials.join('、')}</>}
@@ -42,8 +48,7 @@ export function ApprovalDetails({ approval }: { approval: ReturnType<typeof useA
     {Boolean(approval.preview?.policy?.limits.length) && <details><summary>适用预算上限</summary>
       <ul>{approval.preview?.policy?.limits.map(l => <li key={l.scope + '/' + l.id}>{l.scope} / {l.id} · 次数 {l.max_calls ?? '未设'} · token {l.max_tokens ?? '未设'} · 并发 {l.max_concurrent ?? '未设'}</li>)}</ul>
     </details>}
-    {approval.preview && <p>计划修订 {approval.preview.revision}</p>}
+    {approval.preview && <p className="muted small">计划修订 {approval.preview.revision}</p>}
     <Notice error={approval.error}/>
-    <button type="button" onClick={approval.reload}>刷新调用信息</button>
   </section>;
 }

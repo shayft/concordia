@@ -5,7 +5,8 @@ import { modelPricingSchema } from '@concordia/protocol/pricing';
 import { MemberPermissions } from './member-permissions.tsx';
 import { api, useAction, useResource } from './api.ts';
 import { InspectionPanel, type Inspection } from './inspection.tsx';
-import { Empty, Field, Modal, Notice } from './ui.tsx';
+import { Avatar, Empty, Field, Modal, Notice, PageHeader } from './ui.tsx';
+import { Icon, type IconName } from './icons.tsx';
 
 const protocols = {
   claude: 'Claude Code',
@@ -528,6 +529,7 @@ function TestConnection({
               </label>
             )}
             <button
+              className="block-button"
               onClick={() =>
                 void feedback.run(async () => {
                   setResult(undefined);
@@ -565,12 +567,18 @@ function TestConnection({
           </select>
         </Field>
         {!isCli && !member && !models.length && (
-          <p>此连接还没有已启用的模型。 <button type="button" onClick={addModel}>为此连接添加模型</button></p>
+          <div className="inline-callout">
+            <p>此连接还没有已启用的模型。</p>
+            <button type="button" onClick={addModel}>为此连接添加模型</button>
+          </div>
         )}
-        <p className="help">此操作向所选连接发送一次只读请求，可能产生费用或消耗订阅额度。</p>
+        <p className="help cost-hint">
+          <Icon name="info" />
+          此操作向所选连接发送一次只读请求，可能产生费用或消耗订阅额度。
+        </p>
         <Notice error={feedback.error || result?.error} message={result?.ok ? result.text : undefined} />
         {result && (
-          <div>
+          <div className={'result-strip ' + (result.ok ? 'ok' : 'fail')}>
             <p>
               {!isCli && ('HTTP ' + (result.httpStatus ?? '状态未知') + ' · ')}
               耗时 {result.elapsedMs == null ? '未知' : result.elapsedMs + ' ms'}
@@ -609,11 +617,32 @@ function TestConnection({
         </div>
       </fieldset>
       {feedback.busy && (
-        <button className="danger" onClick={() => controller.current?.abort()}>
-          取消连接验证
-        </button>
+        <div className="busy-row">
+          <span className="spinner" aria-hidden="true" />
+          <button className="danger" onClick={() => controller.current?.abort()}>
+            取消连接验证
+          </button>
+        </div>
       )}
     </Modal>
+  );
+}
+
+const tabIcons: Record<Tab, IconName> = { connections: 'plug', models: 'cpu', members: 'users', pools: 'layers' };
+const tabHints: Record<Tab, string> = {
+  connections: '已登录的 CLI 或自定义 API 网关，凭据只以系统钥匙串引用保存。',
+  models: '为连接绑定供应方模型 ID、动作通道和可选单价。',
+  members: '岗位决定职责、系统提示词、连接与模型，以及可发出的动作。',
+  pools: '同一订阅或网关账户下的连接共享并发上限。',
+};
+
+function RecordMark({ item, tab }: { item: Row; tab: Tab }) {
+  if (isMember(item)) return <Avatar id={item.id} name={item.name} size="lg" />;
+  const icon: IconName = isConnection(item) ? (cli(item.kind) ? 'terminal' : 'globe') : tabIcons[tab];
+  return (
+    <div className={'mark ' + (isConnection(item) ? (cli(item.kind) ? 'cli' : 'api') : tab)} aria-hidden="true">
+      <Icon name={icon} />
+    </div>
   );
 }
 
@@ -629,32 +658,34 @@ export function CatalogPage() {
   function detail(item: Connection | CatalogModel | Member | QuotaPool) {
     if (isConnection(item))
       return (
-        protocols[item.kind] +
-        ' · ' +
-        ('baseUrl' in item ? item.baseUrl : item.executable || '自动探测程序路径')
+        <>
+          <span className="chip">{protocols[item.kind]}</span>
+          <code>{'baseUrl' in item ? item.baseUrl : item.executable || '自动探测程序路径'}</code>
+        </>
       );
     if ('connectionId' in item)
       return (
-        ('role' in item ? item.role : item.modelId) +
-        ' · ' +
-        (catalog?.connections.find((c) => c.id === item.connectionId)?.name ?? item.connectionId)
+        <>
+          <span className="chip">{'role' in item ? item.role : item.modelId}</span>
+          <span className="via">
+            <Icon name="plug" />
+            {catalog?.connections.find((c) => c.id === item.connectionId)?.name ?? item.connectionId}
+          </span>
+        </>
       );
-    return '最大并发 ' + item.maxConcurrent;
+    return <span className="chip">最大并发 {item.maxConcurrent}</span>;
   }
   return (
     <>
-      <header className="page-title">
-        <div>
-          <h1>连接与成员</h1>
-          <p>为团队设置模型来源、岗位和共享调用额度。</p>
-        </div>
+      <PageHeader title="连接与成员" eyebrow="团队配置" description="为团队设置模型来源、岗位和共享调用额度。">
         <button className="primary" onClick={() => setEditor({})} disabled={!catalog}>
-          ＋ 添加{tabs[tab]}
+          <span className="glyph">＋</span> 添加{tabs[tab]}
         </button>
-      </header>
+      </PageHeader>
       <nav className="tabs" aria-label="配置类型">
         {(Object.keys(tabs) as Tab[]).map((key) => (
           <button key={key} aria-current={tab === key ? 'page' : undefined} onClick={() => setTab(key)}>
+            <Icon name={tabIcons[key]} />
             {tabs[key]} <small>{catalog?.[key].length ?? '—'}</small>
           </button>
         ))}
@@ -663,38 +694,27 @@ export function CatalogPage() {
       {catalog && (
         <section className="surface">
           <div className="section-head">
-            <h2>{tabs[tab]}列表</h2>
-            <span>{rows.length} 项</span>
+            <div>
+              <h2>{tabs[tab]}列表</h2>
+              <p className="section-hint">{tabHints[tab]}</p>
+            </div>
+            <span className="count">{rows.length} 项</span>
           </div>
           {rows.length ? (
             rows.map((item) => (
-              <article className="record" key={item.id}>
-                <div
-                  className={'mark ' + (isConnection(item) && cli(item.kind) ? 'cli' : '')}
-                  aria-hidden="true"
-                >
-                  {isConnection(item)
-                    ? item.kind === 'claude'
-                      ? 'C'
-                      : item.kind === 'codex'
-                        ? '›_'
-                        : '↗'
-                    : tab === 'members'
-                      ? '人'
-                      : tab === 'models'
-                        ? 'M'
-                        : '∥'}
-                </div>
+              <article className={'record' + ('enabled' in item && !item.enabled ? ' is-disabled' : '')} key={item.id}>
+                <RecordMark item={item} tab={tab} />
                 <div className="record-info">
                   <h3>
                     {item.name}{' '}
                     {'enabled' in item && (
-                      <span className={'tag ' + (item.enabled ? 'on' : '')}>
+                      <span className={'tag ' + (item.enabled ? 'on' : 'off')}>
                         {item.enabled ? '已启用' : '已禁用'}
                       </span>
                     )}
+                    <span className="record-id">{item.id}</span>
                   </h3>
-                  <p>{detail(item)}</p>
+                  <p className="record-detail">{detail(item)}</p>
                 </div>
                 <div className="actions">
                   {isConnection(item) && (
@@ -740,7 +760,7 @@ export function CatalogPage() {
               </article>
             ))
           ) : (
-            <Empty>
+            <Empty icon={tabIcons[tab]}>
               <strong>尚无{tabs[tab]}</strong>
               <p>
                 {tab === 'connections'
@@ -749,10 +769,35 @@ export function CatalogPage() {
                     ? '使用同一订阅或网关账户的连接可以共享并发上限。'
                     : '先添加连接，再设置模型和负责该岗位的成员。'}
               </p>
-              {tab === 'connections' && <a href="#board">去任务板体验免费模拟</a>}
+              {tab === 'connections' && (
+                <a className="cta-link" href="#board">
+                  <Icon name="play" />
+                  去任务板体验免费模拟
+                </a>
+              )}
             </Empty>
           )}
         </section>
+      )}
+      {catalog && tab === 'connections' && !catalog.members.length && (
+        <ol className="steps-guide" aria-label="接入顺序">
+          <li>
+            <strong>额度池</strong>
+            <span>同一账号的多个连接可共享并发上限（可选）。</span>
+          </li>
+          <li>
+            <strong>连接</strong>
+            <span>选择 CLI 或 API 协议，密钥只填 keychain: 引用。</span>
+          </li>
+          <li>
+            <strong>模型与岗位</strong>
+            <span>绑定供应方模型 ID，再为岗位指定职责和连接。</span>
+          </li>
+          <li>
+            <strong>验证</strong>
+            <span>先预检，再单独批准一次真实调用。</span>
+          </li>
+        </ol>
       )}
       {catalog && editor && (
         <Editor
@@ -777,7 +822,12 @@ export function CatalogPage() {
       )}
       {remove && (
         <Modal title={'删除' + tabs[tab]} onClose={() => setRemove(undefined)}>
-          <p>确定删除「{remove.name}」？</p>
+          <div className="confirm">
+            <span className="confirm-icon danger">
+              <Icon name="alert" />
+            </span>
+            <p>确定删除「{remove.name}」？</p>
+          </div>
           <Notice error={feedback.error} />
           <div className="modal-actions">
             <button onClick={() => setRemove(undefined)}>取消</button>

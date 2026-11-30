@@ -1,4 +1,5 @@
 import { DisabledMcpServers } from './ui.tsx';
+import { Icon } from './icons.tsx';
 
 export interface Inspection {
   inspectionId: string;
@@ -16,7 +17,11 @@ export interface Inspection {
 
 export function InspectionPanel({ result }: { result: Inspection }) {
   return (
-    <div className="surface compact">
+    <div className="surface compact inspection">
+      <div className="approval-head">
+        <Icon name="terminal" />
+        <strong>CLI 预检结果</strong>
+      </div>
       <dl className="meta">
         <dt>可执行文件</dt>
         <dd>

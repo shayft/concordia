@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { api, useAction, useResource } from './api.ts';
 import { Notice } from './ui.tsx';
+import { Icon } from './icons.tsx';
 
 const phases = {
   idle: '尚未开始',
@@ -14,6 +15,8 @@ const phases = {
   interrupted: '上次运行中断',
   failed: '执行失败',
 };
+const track = ['building', 'approve-test', 'testing', 'review-merge', 'merging'] as const;
+const trackLabels = ['生成提交', '测试审批', '运行测试', '差异审查', '合并'];
 interface DeliveryState {
   id?: string;
   phase: keyof typeof phases;
@@ -44,25 +47,47 @@ export function Delivery() {
         await reload();
       }
     });
+  const step = data ? track.indexOf(data.phase as (typeof track)[number]) : -1;
+  const finished = data?.phase === 'merged' || data?.phase === 'branch-only';
+  const broken = data?.phase === 'interrupted' || data?.phase === 'failed';
   return (
-    <section className="panel">
-      <div className="section-head flush">
-        <h2>代码交付演练</h2>
-        <span>{data && phases[data.phase]}</span>
+    <section className="panel delivery">
+      <div className="panel-head">
+        <span className="panel-icon accent">
+          <Icon name="sparkle" />
+        </span>
+        <div>
+          <h2>代码交付演练</h2>
+          <p className="section-hint">模拟成员在平台专用演示仓库中写入真实 Git 提交。测试命令与目标分支合并分别审批。</p>
+        </div>
+        <span className={'phase-chip' + (finished ? ' ok' : broken ? ' bad' : step >= 0 ? ' live' : '')}>
+          {data && phases[data.phase]}
+        </span>
       </div>
-      <p className="help">
-        模拟成员在平台专用演示仓库中写入真实 Git 提交。测试命令与目标分支合并分别审批。
-      </p>
-      <Notice error={error || action.error} />
-      {data && ['idle', 'interrupted', 'failed', 'merged', 'branch-only'].includes(data.phase) && (
-        <button className="primary" disabled={action.busy} onClick={() => submit('start', data.id)}>
-          {data.phase === 'idle' ? '批准创建演示仓库并开始' : '批准创建新仓库重新演练'}
-        </button>
+      {data && data.phase !== 'idle' && (
+        <ol className="phase-track" aria-hidden="true">
+          {trackLabels.map((label, index) => (
+            <li
+              key={label}
+              className={finished || index < step ? 'done' : index === step ? (broken ? 'bad' : 'active') : ''}
+            >
+              <span />
+              {label}
+            </li>
+          ))}
+        </ol>
       )}
-      {data?.reason && <p>{data.reason}</p>}
+      <Notice error={error || action.error} />
+      {data?.reason && <p className="muted">{data.reason}</p>}
       {data?.repository && (
-        <p className="muted">
-          {data.repository} {data.branch && ' · ' + data.branch}
+        <p className="record-detail">
+          <code>{data.repository}</code>
+          {data.branch && (
+            <span className="chip">
+              <Icon name="branch" />
+              {data.branch}
+            </span>
+          )}
         </p>
       )}
       {data?.snapshot != null && (
@@ -72,14 +97,17 @@ export function Delivery() {
         </details>
       )}
       {data?.phase === 'approve-test' && data.command && (
-        <>
-          <h3>联调测试命令</h3>
-          <p>{data.command.sha}</p>
+        <div className="approval-block">
+          <h3>
+            <Icon name="terminal" />
+            联调测试命令
+          </h3>
+          <p className="mono muted">{data.command.sha}</p>
           <pre>{JSON.stringify([data.command.executable, ...data.command.args], null, 2)}</pre>
-          <button disabled={action.busy} onClick={() => submit('test', data.command!.id)}>
+          <button className="primary" disabled={action.busy} onClick={() => submit('test', data.command!.id)}>
             批准运行此测试命令
           </button>
-        </>
+        </div>
       )}
       {data?.result != null && (
         <details>
@@ -88,12 +116,15 @@ export function Delivery() {
         </details>
       )}
       {data?.phase === 'review-merge' && data.review && (
-        <>
-          <h3>合并差异</h3>
-          <p className="muted">
+        <div className="approval-block">
+          <h3>
+            <Icon name="merge" />
+            合并差异
+          </h3>
+          <p className="mono muted">
             {data.review.targetSha} → {data.review.sha}
           </p>
-          <pre>{data.review.diff}</pre>
+          <pre className="diff">{data.review.diff}</pre>
           <button
             className="primary"
             disabled={action.busy}
@@ -101,13 +132,22 @@ export function Delivery() {
           >
             批准合并此版本
           </button>
-        </>
+        </div>
       )}
-      {data?.phase !== 'idle' && (
-        <button className="text-button" onClick={() => void reload()}>
-          刷新状态
-        </button>
-      )}
+      <div className="toolbar">
+        {data && ['idle', 'interrupted', 'failed', 'merged', 'branch-only'].includes(data.phase) && (
+          <button className={data.phase === 'idle' ? 'primary' : undefined} disabled={action.busy} onClick={() => submit('start', data.id)}>
+            <Icon name="play" />
+            {data.phase === 'idle' ? '批准创建演示仓库并开始' : '批准创建新仓库重新演练'}
+          </button>
+        )}
+        {data?.phase !== 'idle' && (
+          <button className="text-button" onClick={() => void reload()}>
+            <Icon name="refresh" />
+            刷新状态
+          </button>
+        )}
+      </div>
     </section>
   );
 }
