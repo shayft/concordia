@@ -1,9 +1,11 @@
-# docker compose up -d --build
+# docker compose up -d
 # Then open http://<server>:8080 (or your HTTPS domain) and log in with CONCORDIA_PASSWORD.
+# Upgrade: docker compose pull && docker compose up -d
+# Build from a source checkout instead: docker compose -f compose.yaml -f compose.build.yaml up -d --build
 services:
   concordia:
-    build: .
-    image: concordia:latest
+    # Pin a release with CONCORDIA_IMAGE, e.g. ghcr.io/shayft/concordia:sha-839c3d1
+    image: ${CONCORDIA_IMAGE:-ghcr.io/shayft/concordia:latest}
     restart: unless-stopped
     init: false # the image runs tini itself
     ports:

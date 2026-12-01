@@ -1,0 +1,9 @@
+# Build the image from this checkout instead of pulling the published one:
+#   docker compose -f compose.yaml -f compose.build.yaml up -d --build
+# API-only image without Claude Code and Codex:
+#   docker compose -f compose.yaml -f compose.build.yaml build --build-arg INSTALL_CLIS=false
+#   docker compose -f compose.yaml -f compose.build.yaml up -d
+services:
+  concordia:
+    build: .
+    image: concordia:local

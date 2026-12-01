@@ -4,15 +4,42 @@ Concordia 的服务器模式用一个访问密码保护整站，适合放在自�
 
 ## 用 Docker Compose
 
+镜像由 GitHub Actions 构建并发布在 `ghcr.io/shayft/concordia`，有 amd64 和 arm64 两种架构，默认装好 Claude Code 与 Codex CLI。每个架构都先在容器里跑过冒烟测试（密码登录、网页保存 API Key 并在重启后保留、CLI 可执行）才会发布。
+
+| 标签 | 含义 |
+| --- | --- |
+| `latest`、`main` | `main` 分支的最新版本 |
+| `sha-<提交前 7 位>` | 某次提交的固定版本，适合锁定 |
+| `0.1.0` 等 | 对应 `v0.1.0` 标签的版本 |
+
+服务器上不需要源码，只要两个文件：
+
 ```sh
-git clone git@github.com:shayft/concordia.git
-cd concordia
-cp .env.example .env
+mkdir concordia && cd concordia
+curl -fsSLO https://raw.githubusercontent.com/shayft/concordia/main/compose.yaml
+curl -fsSL -o .env https://raw.githubusercontent.com/shayft/concordia/main/.env.example
 # 编辑 .env：至少设置 CONCORDIA_PASSWORD（8 个字符以上）
-docker compose up -d --build
+docker compose up -d
 ```
 
 浏览器打开 `http://服务器地址:8080`，输入密码登录。
+
+不用 Compose 时，一条 `docker run` 也可以：
+
+```sh
+docker run -d --name concordia --restart unless-stopped -p 8080:8080 \
+  -e CONCORDIA_PASSWORD='至少 8 个字符' \
+  -v concordia-data:/data -v concordia-home:/home/node \
+  ghcr.io/shayft/concordia:latest
+```
+
+想从源码构建（例如改了代码，或要不带 CLI 的镜像）时，克隆仓库后用构建覆盖文件：
+
+```sh
+git clone https://github.com/shayft/concordia.git && cd concordia
+cp .env.example .env
+docker compose -f compose.yaml -f compose.build.yaml up -d --build
+```
 
 | 环境变量 | 作用 |
 | --- | --- |
@@ -20,6 +47,7 @@ docker compose up -d --build
 | `CONCORDIA_PUBLIC_URL` | 通过 HTTPS 反向代理访问时填写用户实际输入的地址，如 `https://concordia.example.com`。用于来源校验和 Cookie 的 `Secure` 属性。 |
 | `CONCORDIA_BIND` | 宿主机上发布的端口，默认 `8080`。反向代理与 Concordia 在同一台机器时改为 `127.0.0.1:8080`，避免绕过代理直接访问。 |
 | `CONCORDIA_SECRET_KEY` | 可选。设置后用它（而不是数据卷里的 `secret.key`）加密网页保存的 API Key。设置之前已保存的 Key 需要重新填写一次。 |
+| `CONCORDIA_IMAGE` | 可选。要运行的镜像，默认 `ghcr.io/shayft/concordia:latest`。填 `ghcr.io/shayft/concordia:sha-xxxxxxx` 可锁定版本。 |
 | `CONCORDIA_HOST` / `CONCORDIA_PORT` | 容器内的监听地址和端口，默认 `0.0.0.0:8080`，一般不需要改。 |
 
 ### 数据卷
@@ -29,7 +57,7 @@ docker compose up -d --build
 | `concordia-data` → `/data` | 工作区、任务、交付版本、连接目录、加密后的 API Key 和主密钥文件 `secret.key`。 |
 | `concordia-home` → `/home/node` | Claude Code 与 Codex 的登录状态和配置。 |
 
-升级：`git pull && docker compose up -d --build`。两个卷会保留。备份时停掉容器后复制 `concordia-data` 卷，`secret.key` 必须和数据库一起备份，否则恢复后已保存的 API Key 无法解密。
+升级：`docker compose pull && docker compose up -d`（从源码构建时为 `git pull` 后重新执行构建命令）。两个卷会保留。备份时停掉容器后复制 `concordia-data` 卷，`secret.key` 必须和数据库一起备份，否则恢复后已保存的 API Key 无法解密。
 
 ## 在网页里添加模型
 

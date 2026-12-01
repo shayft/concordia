@@ -4,12 +4,26 @@ Concordia 是一个 AI 团队协作工作区。用一段话描述需求，AI 会
 
 ## 部署到服务器（Docker）
 
+镜像发布在 `ghcr.io/shayft/concordia`，支持 amd64 和 arm64，内置 Claude Code 与 Codex CLI。一条命令即可启动：
+
 ```sh
-cp .env.example .env        # 至少填写 CONCORDIA_PASSWORD
-docker compose up -d --build
+docker run -d --name concordia --restart unless-stopped -p 8080:8080 \
+  -e CONCORDIA_PASSWORD='至少 8 个字符' \
+  -v concordia-data:/data -v concordia-home:/home/node \
+  ghcr.io/shayft/concordia:latest
 ```
 
-浏览器打开 `http://服务器地址:8080`，输入访问密码登录。数据、网页里保存的 API Key 和 CLI 登录分别存放在 `concordia-data` 与 `concordia-home` 两个卷里，升级镜像不会丢失。公网访问请在前面加 HTTPS 反向代理，并设置 `CONCORDIA_PUBLIC_URL`。[部署说明](docs/deploy.md)
+也可以用 Compose（便于之后修改配置和升级）：
+
+```sh
+mkdir concordia && cd concordia
+curl -fsSLO https://raw.githubusercontent.com/shayft/concordia/main/compose.yaml
+curl -fsSL -o .env https://raw.githubusercontent.com/shayft/concordia/main/.env.example
+# 编辑 .env，至少填写 CONCORDIA_PASSWORD
+docker compose up -d
+```
+
+浏览器打开 `http://服务器地址:8080`，输入访问密码登录。数据、网页里保存的 API Key 和 CLI 登录分别存放在 `concordia-data` 与 `concordia-home` 两个卷里，升级（`docker compose pull && docker compose up -d`）不会丢失。公网访问请在前面加 HTTPS 反向代理，并设置 `CONCORDIA_PUBLIC_URL`。[部署说明](docs/deploy.md)
 
 不用 Docker 时，在服务器上准备 Node.js 24 和 pnpm 11.25.0，然后：
 
