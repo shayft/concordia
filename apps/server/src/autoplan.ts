@@ -3,9 +3,13 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import type { Scheduler } from '@concordia/core/workflow';
-import { memberSchema, type Member } from '@concordia/protocol/connections';
+import { memberSchema, type Connection, type Member } from '@concordia/protocol/connections';
+import { readCredential } from '@concordia/providers';
+import { CliDiagnosticError, inspectCli } from '@concordia/runtimes';
 import { workflowSpecSchema, type WorkflowSpec } from '@concordia/protocol/workflow';
 import { getCatalog } from './connections.ts';
+import { resumeSharedPool } from './budget-ledger.ts';
+import type { SecretStore } from './secrets.ts';
 import { configSnapshot, recordDecision, withApproval } from './governance.ts';
 import type { Worker } from './worker.ts';
 
@@ -54,15 +58,77 @@ export const autoplanDraftSchema = z.strictObject({
 export type AutoplanDraft = z.infer<typeof autoplanDraftSchema>;
 
 interface Resource { connection: string; name: string; kind: string; type: 'api' | 'cli'; models?: { id: string; modelId: string; name: string }[] }
+type SecretPresence = (id: string) => boolean;
 
-export function plannerResources(db: DatabaseSync): Resource[] {
+const loopback = (url: string) => ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname);
+
+/** Why a connection cannot take part without the user fixing it first, from configuration alone. */
+function configurationProblem(connection: Connection, hasSecret: SecretPresence, models: number): string | undefined {
+  if (!connection.enabled) return '连接已停用';
+  if ('baseUrl' in connection) {
+    const ref = connection.credentialRef;
+    if (!ref && !loopback(connection.baseUrl)) return '还没有填写 API Key';
+    if (ref?.startsWith('secret:') && !hasSecret(ref.slice('secret:'.length))) return '还没有填写 API Key';
+    if (ref?.startsWith('env:') && !process.env[ref.slice('env:'.length)]) return '服务进程的环境变量 ' + ref.slice('env:'.length) + ' 未设置';
+    if (!models) return '还没有填写模型 ID';
+    return undefined;
+  }
+  if (connection.kind === 'claude' && !connection.unmanagedConfirmed)
+    return '需要在连接设置里勾选「已在 Claude Code 的 /status 核对没有受管设置」';
+}
+
+/** Connections the planner may assign, and the ones left out with the reason, so the UI can say why. */
+export function plannerResources(db: DatabaseSync, hasSecret: SecretPresence = () => false) {
   const catalog = getCatalog(db);
-  return catalog.connections.filter(c => c.enabled).flatMap((c): Resource[] => {
-    if (!('baseUrl' in c)) return [{ connection: c.id, name: c.name, kind: c.kind, type: 'cli' }];
+  const resources: Resource[] = [];
+  const excluded: { connection: string; name: string; reason: string }[] = [];
+  for (const c of catalog.connections) {
     const models = catalog.models.filter(m => m.connectionId === c.id && m.enabled)
       .map(m => ({ id: m.id, modelId: m.modelId, name: m.name }));
-    return models.length ? [{ connection: c.id, name: c.name, kind: c.kind, type: 'api', models }] : [];
-  });
+    const problem = configurationProblem(c, hasSecret, models.length);
+    if (problem) {
+      if (c.enabled) excluded.push({ connection: c.id, name: c.name, reason: problem });
+      continue;
+    }
+    resources.push('baseUrl' in c
+      ? { connection: c.id, name: c.name, kind: c.kind, type: 'api', models }
+      : { connection: c.id, name: c.name, kind: c.kind, type: 'cli' });
+  }
+  return { resources, excluded };
+}
+
+/**
+ * Check every connection a plan will use before anything starts: keys resolve, CLIs are installed
+ * and logged in. Each problem is phrased as what the user should do.
+ */
+export async function connectionReadiness(db: DatabaseSync, ids: string[], hasSecret: SecretPresence, signal?: AbortSignal) {
+  const catalog = getCatalog(db);
+  return Promise.all([...new Set(ids)].map(async (id) => {
+    const connection = catalog.connections.find(c => c.id === id);
+    if (!connection) return { connection: id, name: id, ok: false, message: '连接已被删除' };
+    const fail = (message: string) => ({ connection: id, name: connection.name, ok: false, message });
+    const problem = configurationProblem(connection, hasSecret, catalog.models.filter(m => m.connectionId === id && m.enabled).length);
+    if (problem) return fail(problem);
+    if ('baseUrl' in connection) {
+      const ref = connection.credentialRef;
+      if (ref && !ref.startsWith('keychain:')) {
+        try { await readCredential(ref, signal); }
+        catch (error) { return fail(error instanceof Error ? error.message : '无法读取 API Key'); }
+      }
+      return { connection: id, name: connection.name, ok: true, message: '就绪' };
+    }
+    try {
+      const result = await inspectCli(connection.kind, {
+        executable: connection.executable, actionChannel: connection.actionChannel,
+        confirmUnmanaged: connection.unmanagedConfirmed === true, signal,
+      });
+      if (result.login === '未登录')
+        return fail(connection.kind === 'claude' ? '未登录：在服务器上运行 claude，并在其中执行 /login' : '未登录：在服务器上运行 codex login --device-auth');
+      return { connection: id, name: connection.name, ok: true, message: '就绪 · ' + result.version };
+    } catch (error) {
+      return fail(error instanceof CliDiagnosticError ? error.message : '无法启动这个 CLI，请检查安装和路径');
+    }
+  }));
 }
 
 export function autoplanPrompt(goal: string, resources: Resource[]) {
@@ -119,7 +185,7 @@ export function buildDraft(db: DatabaseSync, goal: string, planner: AutoplanDraf
     }
     return memberSchema.parse({
       id: memberId(person.id), name: person.name, role: person.duty, connectionId: connection.id,
-      ...(modelId && { modelId }), systemPrompt: person.systemPrompt, enabled: true,
+      ...(modelId && { modelId }), systemPrompt: person.systemPrompt, enabled: true, generatedFor: 'auto-' + prefix,
     });
   });
   const slots = output.deliverables.map(d => ({ id: d.id, title: d.title }));
@@ -157,6 +223,7 @@ interface Context {
   assertRecovered: () => void;
   checkedSpec: (raw: unknown) => WorkflowSpec;
   rejected: (reply: FastifyReply, error: unknown) => unknown;
+  secrets?: SecretStore;
 }
 
 /**
@@ -172,16 +239,55 @@ const create = z.strictObject({
   connectionId: z.string().min(1).max(128),
   modelId: z.string().min(1).max(128).optional(),
 });
+const startBody = z.strictObject({
+  /** The draft as the user edited it: models per member, tasks, owners and the call ceiling. */
+  draft: z.strictObject({ team: z.array(memberSchema).min(1).max(8), spec: workflowSpecSchema }).optional(),
+});
 
-export function serveAutoplan(app: FastifyInstance, { db, current, assertRecovered, checkedSpec, rejected }: Context) {
+/**
+ * Accept the user's edits only within the generated plan: same plan id and goal, the same member
+ * namespace, every agent backed by one of its members, and models that belong to their connections.
+ */
+export function editedDraft(db: DatabaseSync, stored: AutoplanDraft, edited: { team: Member[]; spec: WorkflowSpec }): AutoplanDraft {
+  const prefix = stored.spec.id.slice('auto-'.length) + '-';
+  if (edited.spec.id !== stored.spec.id) throw new Error('方案编号不一致，请重新生成方案');
+  const catalog = getCatalog(db);
+  const team = edited.team.map(member => {
+    if (!member.id.startsWith(prefix) || member.generatedFor !== stored.spec.id) throw new Error('成员不属于这份方案');
+    const connection = catalog.connections.find(c => c.id === member.connectionId && c.enabled);
+    if (!connection) throw new Error('成员「' + member.name + '」选择的连接不存在或已停用');
+    if ('baseUrl' in connection) {
+      const model = catalog.models.find(m => m.id === member.modelId && m.connectionId === connection.id && m.enabled);
+      if (!model) throw new Error('成员「' + member.name + '」需要选择该连接下的一个模型');
+    } else if (member.modelId && !catalog.models.some(m => m.id === member.modelId && m.connectionId === connection.id)) {
+      throw new Error('成员「' + member.name + '」选择的模型不属于该连接');
+    }
+    return member;
+  });
+  const agents = new Map(edited.spec.agents.map(agent => [agent.id, agent]));
+  if (agents.size !== team.length || team.some(member => {
+    const agent = agents.get(member.id);
+    return !agent || agent.connection !== member.connectionId || agent.name !== member.name;
+  })) throw new Error('团队与任务负责人不一致，请重新生成方案');
+  const spec = workflowSpecSchema.parse({ ...edited.spec, goal: stored.spec.goal });
+  return { ...stored, team, spec };
+}
+
+export function serveAutoplan(app: FastifyInstance, { db, current, assertRecovered, checkedSpec, rejected, secrets }: Context) {
+  const hasSecret = (id: string) => Boolean(secrets?.hints()[id]);
   function route<T>(method: 'get' | 'post', url: string, handler: (body: unknown, params: Record<string, string>) => T | Promise<T>) {
     app[method]<{ Params: Record<string, string> }>(url, async (req, reply) => {
       try { return await handler(req.body ?? {}, req.params); }
       catch (error) { return rejected(reply, error); }
     });
   }
+  function storedDraft(id: string) {
+    const parsed = autoplanDraftSchema.safeParse(current().worker.requests.draft(id));
+    if (!parsed.success) throw new Error('这份方案已失效，请重新生成');
+    return parsed.data;
+  }
 
-  route('get', '/api/autoplan/resources', () => plannerResources(db));
+  route('get', '/api/autoplan/resources', () => plannerResources(db, hasSecret));
 
   route('post', '/api/autoplan', (body) => {
     assertRecovered();
@@ -193,6 +299,10 @@ export function serveAutoplan(app: FastifyInstance, { db, current, assertRecover
     const model = input.modelId ? models.find(m => m.id === input.modelId) : 'baseUrl' in connection ? models[0] : undefined;
     if ('baseUrl' in connection && !model) throw new Error('这个 API 连接还没有模型，请先在连接设置里填写模型');
     if (input.modelId && !model) throw new Error('所选模型不属于这个连接');
+    const problem = configurationProblem(connection, hasSecret, models.length);
+    if (problem) throw new Error('连接「' + connection.name + '」暂时不能用：' + problem);
+    const { resources } = plannerResources(db, hasSecret);
+    if (!resources.length) throw new Error('还没有可以执行任务的连接，请先在「连接与成员」里补全');
     const pool = connection.poolId ? catalog.pools.find(p => p.id === connection.poolId) : undefined;
     const planner = {
       member: memberSchema.parse({ id: 'ai-planner', name: 'AI 规划', role: '规划负责人', connectionId: connection.id,
@@ -201,7 +311,6 @@ export function serveAutoplan(app: FastifyInstance, { db, current, assertRecover
       poolId: pool?.id ?? 'connection:' + connection.id,
       poolLimit: pool?.maxConcurrent ?? connection.maxConcurrent,
     };
-    const resources = plannerResources(db);
     const approval = recordDecision(db, 'approval.granted', current().id, {
       purpose: 'autoplan', connection: configSnapshot(connection), model: model && configSnapshot(model), maxCalls: 1,
       policy: { limits: limitsSnapshot(db), maxCalls: 1 },
@@ -218,20 +327,33 @@ export function serveAutoplan(app: FastifyInstance, { db, current, assertRecover
     return { request, draft: draft.success ? draft.data : null };
   });
 
+  /** Live check of every connection the (possibly edited) plan uses; nothing is sent to a model. */
+  route('post', '/api/autoplan/:id/readiness', async (body) => {
+    const input = z.strictObject({ connections: z.array(z.string().min(1).max(128)).min(1).max(16) }).parse(body);
+    return connectionReadiness(db, input.connections, hasSecret, AbortSignal.timeout(60_000));
+  });
+
   route('post', '/api/autoplan/:id/cancel', (_, params) => current().worker.cancelPlanning(params.id));
 
-  route('post', '/api/autoplan/:id/start', (body, params) => {
+  route('post', '/api/autoplan/:id/start', async (body, params) => {
     assertRecovered();
-    z.strictObject({}).parse(body);
+    const input = startBody.parse(body);
     const { id: workspace, scheduler, worker } = current();
     if (worker.occupied()) throw new Error('当前工作区还有任务在运行，请先等待完成或全局停止');
-    const draft = autoplanDraftSchema.parse(worker.requests.draft(params.id));
+    const stored = storedDraft(params.id);
+    const draft = input.draft ? editedDraft(db, stored, input.draft) : stored;
     if (scheduler.plans().some(plan => plan.id === draft.spec.id)) throw new Error('这份方案已经开始执行');
-    const insert = db.prepare('INSERT INTO members(id, document) VALUES (?, ?) ON CONFLICT(id) DO NOTHING');
+    const checks = await connectionReadiness(db, draft.team.map(member => member.connectionId), hasSecret, AbortSignal.timeout(60_000));
+    const blocked = checks.filter(check => !check.ok);
+    if (blocked.length) throw new Error('还不能开始：' + blocked.map(check => '「' + check.name + '」' + check.message).join('；'));
+    if (worker.occupied() || scheduler.plans().some(plan => plan.id === draft.spec.id))
+      throw new Error('当前工作区的状态刚刚改变，请刷新后再试');
+    // A retry after a failed start overwrites this plan's own members, never anyone else's.
+    const upsert = db.prepare('INSERT INTO members(id, document) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET document=excluded.document');
     db.exec('BEGIN IMMEDIATE');
     try {
       for (const member of draft.team) {
-        insert.run(member.id, JSON.stringify(member));
+        upsert.run(member.id, JSON.stringify(member));
         recordDecision(db, 'members.created', null, { after: configSnapshot(member), source: 'autoplan' });
       }
       db.exec('COMMIT');
@@ -251,4 +373,41 @@ export function serveAutoplan(app: FastifyInstance, { db, current, assertRecover
   });
 
   route('get', '/api/autopilot', () => current().worker.autopilot());
+
+  /**
+   * After a stop: retry failed and blocked tasks, resume paused pools this plan uses, and let the
+   * autopilot finish with whatever remains of the plan's call ceiling.
+   */
+  route('post', '/api/autopilot/continue', (body) => {
+    assertRecovered();
+    z.strictObject({}).parse(body);
+    const { id: workspace, scheduler, worker } = current();
+    if (worker.occupied()) throw new Error('自动执行仍在进行');
+    const board = scheduler.board();
+    const spec = board.spec;
+    if (!spec) throw new Error('当前没有需求');
+    const remaining = spec.maxCalls - board.executions.reduce((sum, e) => sum + e.calls, 0);
+    if (remaining < 1) throw new Error('这份方案的调用上限已经用完，请在「计划与审批」里修订方案提高上限后再继续');
+    const pools = new Set(board.agents.map(agent => agent.pool ?? 'connection:' + agent.connection));
+    for (const pool of board.stoppedPools.filter(pool => pools.has(pool))) {
+      resumeSharedPool(db, pool);
+      scheduler.resumePool(pool);
+    }
+    for (const task of board.tasks.filter(t => t.status === 'failed' || t.status === 'decision'))
+      scheduler.control(task.id, 'retry');
+    const approval = recordDecision(db, 'approval.granted', workspace, {
+      purpose: 'autopilot', plan: spec.id, maxCalls: remaining, resumed: true,
+      policy: { limits: limitsSnapshot(db), maxCalls: remaining },
+    });
+    return withApproval(approval, () => worker.startBatch(remaining, true));
+  });
+
+  /** Bring an earlier request back onto the board, results and all. */
+  route('post', '/api/plans/:id/activate', (body, params) => {
+    z.strictObject({}).parse(body);
+    const { scheduler, worker } = current();
+    if (worker.occupied()) throw new Error('当前工作区还有任务在运行，请先等待完成或全局停止');
+    scheduler.switchWorkspace(params.id);
+    return { active: params.id };
+  });
 }

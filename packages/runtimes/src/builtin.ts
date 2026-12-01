@@ -1,3 +1,4 @@
+import { defaultContextBytes } from '@concordia/protocol/workflow';
 import { actionTools, platformActionSchema, type PlatformAction } from '@concordia/protocol';
 import type { ModelAction, ModelMessage, ModelProvider, ModelFailure } from '@concordia/providers';
 
@@ -56,7 +57,7 @@ export async function runBuiltin(options: LoopOptions): Promise<void> {
   for (let round = 0; round < options.maxCalls; round++) {
     options.signal.throwIfAborted();
     const nativeTools = options.mode === 'native' ? tools : [];
-    const limit = options.maxContextBytes ?? 128_000;
+    const limit = options.maxContextBytes ?? defaultContextBytes;
     const precise = options.provider.getCapabilities().dispatchSignal;
     if (!precise && Buffer.byteLength(JSON.stringify({ messages, tools: nativeTools })) > limit)
       throw new ModelCallError('budget', '本轮消息和工具超过配置的上下文限制。');

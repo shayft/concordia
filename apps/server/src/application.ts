@@ -43,9 +43,10 @@ function rejected(reply: FastifyReply, error: unknown) {
       error: '参数、动作或工作流格式无效',
       fields: error.issues.slice(0, 8).map((i) => i.path.join('.')),
     });
-  // Native, network, model, and database diagnostics must not reach the UI.
+  // Native, network, model, and database diagnostics are English and must not reach the UI.
+  // Messages Concordia writes itself start in Chinese and may name a connection, model or field.
   const message =
-    error instanceof Error && /^[\u4e00-\u9fff][\u4e00-\u9fff，。、：或\s]{1,95}$/u.test(error.message)
+    error instanceof Error && /^[\u4e00-\u9fff「]/u.test(error.message) && error.message.length <= 300 && !/[\r\n]/u.test(error.message)
       ? error.message
       : '操作无法在当前状态或权限下完成';
   return reply.code(409).send({ error: message });
@@ -62,7 +63,8 @@ export async function registerApplication(app: FastifyInstance, path: string) {
   app.addHook('onClose', async () => unregisterSecrets());
   const recovery = await startProcessRecovery(safeDataDirectory(directory, 'processes'));
   const assertRecovered = () => {
-    if (recovery.report().unresolved.length) throw new Error('上次执行的进程尚待人工核对');
+    if (recovery.report().unresolved.length)
+      throw new Error('上次运行留下的进程尚待核对。请点页面顶部的「重新核对」，确认这些进程已经结束后再执行。');
   };
   db.prepare("UPDATE plan_requests SET status='interrupted',phase='finished',finished=? WHERE status='running'").run(
     Date.now(),
@@ -443,6 +445,7 @@ export async function registerApplication(app: FastifyInstance, path: string) {
     assertRecovered,
     checkedSpec,
     rejected,
+    secrets,
   });
   return { directory, masterKey };
 }

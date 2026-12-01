@@ -1,3 +1,4 @@
+import { defaultContextBytes } from '@concordia/protocol/workflow';
 import { randomUUID } from 'node:crypto';
 import { resolveCliDirectory } from './cli-path.ts';
 import { isAbsolute } from 'node:path';
@@ -10,6 +11,12 @@ import { ExecutionMcpServer } from './mcp.ts';
 import { runProcess } from './process.ts';
 import { applyFinalActions } from './final-actions.ts';
 import { decodeAgentOutput, watchSessionStart } from './agent-output.ts';
+
+/** A coding or writing task in a native CLI takes minutes. Override with CONCORDIA_CLI_TIMEOUT_MS. */
+const cliTaskTimeoutMs = (() => {
+  const configured = Number(process.env.CONCORDIA_CLI_TIMEOUT_MS);
+  return Number.isSafeInteger(configured) && configured >= 60_000 ? configured : 30 * 60_000;
+})();
 
 export type AgentRuntimeEvent =
   | { type: 'text_delta'; text: string }
@@ -160,7 +167,7 @@ export class CliAgentRuntime {
       }
       const stdin = channel === 'json' ? JSON.stringify({ task:prompt, tools,
         instruction:'仅返回 JSON 动作或 {"actions":[...]}，每个动作的 type 等于工具名。提交结果时把 submit_result 放在最后。' }) : prompt;
-      let remaining = (input.maxContextBytes ?? 128_000) - Buffer.byteLength(stdin);
+      let remaining = (input.maxContextBytes ?? defaultContextBytes) - Buffer.byteLength(stdin);
       if (channel === 'mcp') remaining -= Buffer.byteLength(JSON.stringify({ tools }));
       if (remaining < 0)
         throw new CliDiagnosticError('本轮 CLI 输入和工具超过配置的上下文限制。', 'context');
@@ -186,7 +193,7 @@ export class CliAgentRuntime {
         this.sessions.set(key,session);
         saved = session;
       };
-      const result = await runProcess(diagnostic.executable, args, { ...options, env, stdin, timeoutMs: 120_000,
+      const result = await runProcess(diagnostic.executable, args, { ...options, env, stdin, timeoutMs: cliTaskTimeoutMs,
         onDispatch: input.onDispatch, onSpawnRejected: input.onSpawnRejected,
         observeStdout:watchSessionStart(kind, bind) });
       if (signal.aborted) throw new CliDiagnosticError('执行已取消。');

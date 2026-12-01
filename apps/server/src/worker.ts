@@ -753,7 +753,7 @@ export class Worker {
         await this.planningCall(planner, job, id, prompt, { auto: true, confirmUnmanaged }, (delta) => {
           signal.throwIfAborted();
           bytes += Buffer.byteLength(delta);
-          if (bytes > 128 * 1024) throw new Error('方案过大，请缩小目标范围');
+          if (bytes > 256 * 1024) throw new Error('方案过大，请缩小目标范围');
           text += delta;
           if (!lastProgress || bytes - lastProgress >= 2048) {
             this.requests.progress(id, bytes);
@@ -777,7 +777,7 @@ export class Worker {
 /** A reason the UI may show. Native and provider text never passes through unfiltered. */
 function planningFailure(error: unknown): string {
   if (error instanceof CliDiagnosticError || error instanceof ModelCallError) return error.message.slice(0, 300);
-  if (error instanceof SyntaxError) return '模型返回的方案不是有效的 JSON，请重试或换一个模型。';
+  if (error instanceof SyntaxError) return '模型返回的方案不是完整的 JSON，可能是输出被截断。请在该连接的「高级调用参数 → 最大输出 tokens」调大后重试，或换一个模型。';
   if (error instanceof z.ZodError) return '模型返回的方案缺少必要字段或格式不符，请重试或换一个模型。';
   if (error instanceof Error && /^[\u4e00-\u9fff]/u.test(error.message)) return error.message.slice(0, 300);
   return '规划失败，请重试。';

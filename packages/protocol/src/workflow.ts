@@ -9,6 +9,15 @@ const poolId = z
   .regex(/^(?:connection:)?[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/)
   .refine((value) => !Object.hasOwn(Object.prototype, value.replace(/^connection:/, '')), '额度池名称无效');
 const title = z.string().trim().min(1).max(500);
+/**
+ * Request size budget in UTF-8 bytes when a plan sets none. Large enough for a few full
+ * reports as inputs; a model with a smaller window reports its own limit instead.
+ */
+export const defaultContextBytes = 256 * 1024;
+/** Upper bound a plan may set for a single request. */
+export const maxContextBytesLimit = 1024 * 1024;
+/** Inputs up to this size travel inside the task prompt instead of needing a read call. */
+export const inlineInputBytes = 32 * 1024;
 const count = z.number().int().min(1).max(1000);
 const tokens = z.number().int().min(1).max(100_000_000);
 const list = <T extends z.ZodType>(item: T) => z.array(item).max(256);
@@ -51,7 +60,7 @@ export const workflowSpecSchema = z
     acceptance: list(title).min(1),
     requiredSlots: list(id).default([]),
     requiredTasks: list(id).optional(),
-    maxContextTokens: z.number().int().min(32).max(128_000).optional(),
+    maxContextTokens: z.number().int().min(32).max(maxContextBytesLimit).optional(),
     agents: list(agentSchema).min(1),
     slots: list(z.strictObject({ id, title })).default([]),
     tasks: list(taskSchema).min(1),

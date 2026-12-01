@@ -1,3 +1,4 @@
+import { defaultMaxOutputTokens } from '@concordia/protocol/chat-output';
 import { throwUpstreamError } from './upstream-error.ts';
 import type { ModelEvent, ModelMessage, ModelTool, ProviderConfig } from './model-types.ts';
 import { action, list, obj, readJson, sse, string, usage, type Dictionary } from './wire.ts';
@@ -31,7 +32,7 @@ export function anthropicBody(
   return {
     ...config.params,
     model: config.model,
-    max_tokens: config.maxOutputTokens ?? 1024,
+    max_tokens: config.maxOutputTokens ?? defaultMaxOutputTokens,
     stream,
     messages,
     ...(system && { system }),

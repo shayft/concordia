@@ -1923,6 +1923,34 @@ dl.meta code {
 .lane.done {
   --lane: var(--green);
 }
+.lane.attention {
+  --lane: var(--red);
+  border-color: color-mix(in srgb, var(--red) 28%, var(--border));
+  background: color-mix(in srgb, var(--red-soft) 70%, var(--lane-bg));
+}
+@media (min-width: 1241px) {
+  .kanban.with-attention {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+.stop-banner {
+  align-items: center;
+}
+.stop-banner ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+.stop-banner li {
+  margin: 2px 0;
+}
+.stop-banner .text-button {
+  padding: 0;
+  min-height: 0;
+  font-weight: 600;
+}
+.stop-banner > button.primary {
+  flex: none;
+}
 .lane h2 {
   display: flex;
   align-items: center;
@@ -2836,6 +2864,32 @@ details.change[open] > summary {
   display: none;
 }
 
+.recovery-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin: 16px 32px 0;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--red) 30%, var(--border));
+  border-radius: var(--radius-md);
+  background: var(--red-soft);
+  color: var(--red-fg);
+  font-size: 13px;
+}
+.recovery-bar > p {
+  flex: 1 1 280px;
+  margin: 0;
+}
+.recovery-bar > .icon {
+  width: 17px;
+  height: 17px;
+}
+.recovery-bar a {
+  color: inherit;
+  font-weight: 600;
+}
+
 /* ───────────── New request (prompt-first planning) ───────────── */
 .composer {
   padding: 16px;
@@ -3010,6 +3064,80 @@ details.change[open] > summary {
 .task-plan .flow .icon {
   width: 13px;
   height: 13px;
+}
+.team-card select {
+  max-width: 100%;
+  min-height: 30px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  font-size: 12.5px;
+}
+.task-plan-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.task-plan-tools select {
+  min-height: 30px;
+  padding-top: 3px;
+  padding-bottom: 3px;
+  font-size: 12.5px;
+}
+.task-plan li > textarea {
+  width: 100%;
+  margin-top: 8px;
+}
+.readiness {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.readiness li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-size: 13px;
+}
+.readiness li .icon {
+  width: 16px;
+  height: 16px;
+}
+.readiness li.ok {
+  color: var(--green-fg);
+  background: var(--green-soft);
+  border-color: color-mix(in srgb, var(--green) 25%, var(--border));
+}
+.readiness li.bad {
+  color: var(--red-fg);
+  background: var(--red-soft);
+  border-color: color-mix(in srgb, var(--red) 25%, var(--border));
+}
+.readiness li span:last-child {
+  color: inherit;
+  opacity: 0.9;
+}
+.budget-input {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  color: var(--accent-text);
+  font-size: 13px;
+  font-weight: 540;
+}
+.budget-input input {
+  width: 84px;
+  min-height: 30px;
+  padding: 3px 8px;
+}
+.history-requests .history button {
+  flex: none;
 }
 .notice.autopilot {
   align-items: center;

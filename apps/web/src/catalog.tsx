@@ -732,7 +732,9 @@ export function CatalogPage() {
   const [test, setTest] = useState<{ connection: Connection; member?: Member; modelId?: string }>();
   const [remove, setRemove] = useState<{ id: string; name: string }>();
   const catalog = resource.data;
-  const rows: Row[] = catalog?.[tab] ?? [];
+  // Members a prompt-first plan created are listed apart, so hand-made roles stay easy to find.
+  const generated = catalog?.members.filter((m) => m.generatedFor) ?? [];
+  const rows: Row[] = (tab === 'members' ? catalog?.members.filter((m) => !m.generatedFor) : catalog?.[tab]) ?? [];
   function detail(item: Connection | CatalogModel | Member | QuotaPool) {
     if (isConnection(item))
       return (
@@ -773,7 +775,7 @@ export function CatalogPage() {
         {(Object.keys(tabs) as Tab[]).map((key) => (
           <button key={key} aria-current={tab === key ? 'page' : undefined} onClick={() => setTab(key)}>
             <Icon name={tabIcons[key]} />
-            {tabs[key]} <small>{catalog?.[key].length ?? '—'}</small>
+            {tabs[key]} <small>{catalog ? (key === 'members' ? catalog.members.length - generated.length : catalog[key].length) : '—'}</small>
           </button>
         ))}
       </nav>
@@ -858,6 +860,25 @@ export function CatalogPage() {
               </p>
 
             </Empty>
+          )}
+          {tab === 'members' && generated.length > 0 && (
+            <details className="generated-members">
+              <summary>AI 方案生成的成员（{generated.length}）</summary>
+              <p className="help">每次在「新需求」开始执行时创建。删除它们所用的连接或模型时会一并删除。</p>
+              {generated.map((m) => (
+                <div className="history" key={m.id}>
+                  <div>
+                    <strong>{m.name}</strong>
+                    <p>
+                      {m.role} · {catalog.connections.find((c) => c.id === m.connectionId)?.name ?? m.connectionId}
+                    </p>
+                  </div>
+                  <button className="text-button danger" onClick={() => setRemove(m)}>
+                    删除
+                  </button>
+                </div>
+              ))}
+            </details>
           )}
         </section>
       )}

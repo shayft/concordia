@@ -44,7 +44,7 @@ it('从任务入口在最终工具上下文过大时阻止首发，工作流和�
 });
 
 it('已批准两轮的 JSON 通道按版本取页，单轮成员收到同一交付物的内联全文', async () => {
-  const content = '图🙂'.repeat(900);
+  const content = '图🙂'.repeat(5000);
   const requests: {messages:{role:string;content:string}[]}[] = [];
   const action = {type:'submit_result',summary:'已完成'};
   const responses = [

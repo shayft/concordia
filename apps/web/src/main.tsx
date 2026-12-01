@@ -33,6 +33,13 @@ function Workspace({ data, refresh }: { data?: WorkspaceList; refresh: () => Pro
   const [online, setOnline] = useState(false);
   const [events, setEvents] = useState(0);
   const [server, setServer] = useState(false);
+  const recovery = useResource<{ unresolved: unknown[] }>('recovery');
+  const recheck = useAction();
+  const reloadRecovery = recovery.reload;
+  useEffect(() => {
+    if (events) void reloadRecovery();
+  }, [events, reloadRecovery]);
+  const unresolved = recovery.data?.unresolved.length ?? 0;
   useEffect(() => {
     api<{ mode: string }>('server').then((info) => setServer(info.mode === 'server'), () => setServer(false));
   }, []);
@@ -153,6 +160,29 @@ function Workspace({ data, refresh }: { data?: WorkspaceList; refresh: () => Pro
             </span>
           )}
         </div>
+        {unresolved > 0 && (
+          <div className="recovery-bar" role="alert">
+            <Icon name="alert" />
+            <p>
+              上次运行留下 {unresolved} 个进程待核对。确认它们已经结束之前，不能执行新任务。
+              {recheck.error && <span className="recovery-error"> {recheck.error}</span>}
+            </p>
+            <button
+              className="primary"
+              disabled={recheck.busy}
+              onClick={() =>
+                void recheck.run(async () => {
+                  await api('recovery/recheck', 'POST', {});
+                  await recovery.reload();
+                })
+              }
+            >
+              <Icon name="refresh" />
+              重新核对
+            </button>
+            <a href="#history">查看详情</a>
+          </div>
+        )}
         <section ref={content} id="workspace-content" className="content" aria-label={pages[page][1]}>
           {page === 'start' ? (
             <AutoplanPage

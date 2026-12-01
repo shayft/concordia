@@ -1,3 +1,5 @@
+import { defaultContextBytes, maxContextBytesLimit } from '@concordia/protocol/workflow';
+import { defaultMaxOutputTokens, probeMaxOutputTokens } from '@concordia/protocol/chat-output';
 import { modelEndpoint } from './model-endpoint.ts';
 import { StreamFailure } from './upstream-error.ts';
 import { readCredential, isCredentialReference } from './credentials.ts';
@@ -113,6 +115,7 @@ export function createModelProvider(
   // Fix the approved endpoint and its output-limit dialect for this conversation.
   config = { ...config, params: { ...config.params }, headers: { ...config.headers }, headerRefs: { ...config.headerRefs } };
   const chatContinuations = new WeakMap<ModelMessage, string>();
+  const approved = config;
   async function* stream(
     messages: ModelMessage[],
     tools: ModelTool[] = [],
@@ -124,8 +127,10 @@ export function createModelProvider(
     let dispatchDenied = false;
     const cleanup = new AbortController();
     try {
-      const timeoutMs = config.timeoutMs ?? 60_000;
-      const outputTokens = config.maxOutputTokens ?? 1024;
+      const config = options.maxOutputTokens === undefined ? approved : { ...approved, maxOutputTokens: options.maxOutputTokens };
+      // Long answers stream for minutes; the timeout bounds a stalled request, not a slow one.
+      const timeoutMs = config.timeoutMs ?? 600_000;
+      const outputTokens = config.maxOutputTokens ?? defaultMaxOutputTokens;
       if (
         !Number.isSafeInteger(timeoutMs) ||
         timeoutMs < 1 ||
@@ -150,7 +155,7 @@ export function createModelProvider(
       if (!adapter) throw new Error('protocol');
       const url = modelEndpoint(config, useStream);
       const body = JSON.stringify(adapter.body(config, messages, tools, useStream, chatContinuations));
-      const byteLimit = Math.min(options.maxContextBytes ?? 128 * 1024, 128 * 1024);
+      const byteLimit = Math.min(options.maxContextBytes ?? defaultContextBytes, maxContextBytesLimit);
       if (!Number.isSafeInteger(byteLimit) || byteLimit < 1 || Buffer.byteLength(body) > byteLimit) {
         yield failure('budget', '本轮请求含工具、历史及协议字段，超过配置的上下文限制。');
         return;
@@ -251,7 +256,7 @@ export function createModelProvider(
       for await (const event of stream(
         [{ role: 'user', content: 'Reply with exactly CONCORDIA_OK.' }],
         [],
-        { stream: false, signal, onDispatch },
+        { stream: false, signal, onDispatch, maxOutputTokens: config.maxOutputTokens ?? probeMaxOutputTokens },
         status => { httpStatus = status; },
       )) {
         if (event.type === 'text_delta') reply += event.text;

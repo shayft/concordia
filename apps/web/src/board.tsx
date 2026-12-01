@@ -12,6 +12,20 @@ import type { Worktrees } from './worktrees.tsx';
 export type Board = ReturnType<Scheduler['board']>;
 type Task = Board['tasks'][number];
 const columns = { waiting: '等输入', doing: '进行中', review: '待验收', done: '已交付' };
+/** Failure codes recorded by the scheduler, in words that say what happened and what to do. */
+const reasons: Record<string, string> = {
+  fatal: '执行出错：模型或 CLI 的输出无法处理。可以重试，或换一个模型。',
+  transient: '网络或服务暂时异常，自动重试后仍失败。可以稍后重试。',
+  auth: '认证失败：检查连接的 API Key，或 CLI 是否已登录。',
+  rate_limit: '被限流或额度用完，这个连接已暂停派发。等额度恢复后继续。',
+  budget: '超出调用或上下文限制。可以提高调用上限后重试。',
+  permission: '权限不足：例如 Claude Code 连接还没确认「没有受管设置」。',
+  invalid: '请求被拒绝：检查模型 ID 和连接参数。',
+};
+export const reasonText = (reason?: string) => (reason ? reasons[reason] ?? reason : undefined);
+const needsAttention = (t: Task) => t.status === 'failed' || t.status === 'decision';
+/** Plans created on the 新需求 page run on autopilot and can be continued after a stop. */
+const autoplanned = (id?: string) => typeof id === 'string' && id.startsWith('auto-');
 const labels = {
   waiting: '等待依赖',
   ready: '已就绪',
@@ -145,7 +159,7 @@ function TaskDetails({
       {task.reason && (
         <div className="notice warn">
           <Icon name="info" />
-          <p>{task.reason}</p>
+          <p>{reasonText(task.reason)}</p>
         </div>
       )}
       <p className="wait-line">
@@ -498,6 +512,14 @@ export function BoardPage({ openPlans, openStart = () => { location.hash = 'star
   const used = board?.executions.reduce((sum, e) => sum + e.calls, 0) ?? 0;
   const delivered = board?.tasks.filter((t) => t.status === 'done').length ?? 0;
   const ownerName = (id: string) => board?.agents.find((a) => a.id === id)?.name;
+  // Tasks that will not move again without the user, and an autoplan left unfinished with nothing running.
+  const stopped = board?.tasks.filter(needsAttention) ?? [];
+  const stalled = Boolean(
+    board &&
+      autoplanned(board.spec?.id) &&
+      board.tasks.some((t) => t.status !== 'done' && t.status !== 'cancelled') &&
+      !board.tasks.some((t) => t.status === 'running' || t.status === 'review'),
+  );
   // The plan's final deliverables, newest version of each, so users need not dig through history.
   const results = (board?.spec?.requiredSlots ?? []).flatMap((slotId) => {
     const slot = board?.slots.find((s) => s.id === slotId);
@@ -507,6 +529,10 @@ export function BoardPage({ openPlans, openStart = () => { location.hash = 'star
   return (
     <>
       <PageHeader title="协作任务板" eyebrow="协作" description={board?.spec?.goal || '查看成员分工、输入依赖与当前交付版本。'}>
+        <button onClick={openStart}>
+          <Icon name="clock" />
+          历史需求
+        </button>
         <button onClick={openPlans}>
           <Icon name="plan" />
           工作流计划
@@ -525,6 +551,61 @@ export function BoardPage({ openPlans, openStart = () => { location.hash = 'star
               <p>
                 <strong>自动执行中</strong> · 正在运行 {autopilot.data.running} 项 · 剩余调用额度 {autopilot.data.remaining}
               </p>
+            </div>
+          )}
+          {!autopilot.data && stopped.length > 0 && (
+            <div className="notice warn stop-banner" role="alert">
+              <Icon name="alert" />
+              <div>
+                <strong>{autoplanned(board.spec.id) ? '自动执行已停止' : '有任务需要处理'}：{stopped.length} 项任务没有完成</strong>
+                <ul>
+                  {stopped.slice(0, 5).map((t) => (
+                    <li key={t.id}>
+                      <button className="text-button" onClick={() => void openTask(t.id)}>{t.title}</button>
+                      {' · '}
+                      {reasonText(t.reason) ?? labels[t.status]}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              {autoplanned(board.spec.id) && (
+                <button
+                  className="primary"
+                  disabled={action.busy}
+                  onClick={() =>
+                    void action.run(async () => {
+                      await api('autopilot/continue', 'POST', {});
+                      await reload();
+                      await reloadAutopilot();
+                    }, '已重新开始自动执行。')
+                  }
+                >
+                  <Icon name="refresh" />
+                  重试并继续自动执行
+                </button>
+              )}
+            </div>
+          )}
+          {!autopilot.data && !stopped.length && stalled && (
+            <div className="notice warn stop-banner" role="status">
+              <Icon name="pause" />
+              <p>
+                <strong>自动执行已停止</strong> · 还有 {board.tasks.filter((t) => t.status !== 'done').length} 项任务没有完成，可能是调用上限或连接并发已满。
+              </p>
+              <button
+                className="primary"
+                disabled={action.busy}
+                onClick={() =>
+                  void action.run(async () => {
+                    await api('autopilot/continue', 'POST', {});
+                    await reload();
+                    await reloadAutopilot();
+                  }, '已重新开始自动执行。')
+                }
+              >
+                <Icon name="play" />
+                继续自动执行
+              </button>
             </div>
           )}
           {board.stoppedPools.map((pool) => (
@@ -637,14 +718,17 @@ export function BoardPage({ openPlans, openStart = () => { location.hash = 'star
             </button>
           </div>
           <ProposalReview key={board.spec.id} proposals={board.proposals ?? []} refresh={reload} />
-          <div className="kanban">
-            {(Object.keys(columns) as (keyof typeof columns)[]).map((col) => {
-              const laneTasks = tasks.filter((t) => t.column === col);
+          <div className={'kanban' + (tasks.some(needsAttention) ? ' with-attention' : '')}>
+            {(['attention', ...Object.keys(columns)] as ('attention' | keyof typeof columns)[]).map((col) => {
+              const laneTasks = col === 'attention'
+                ? tasks.filter(needsAttention)
+                : tasks.filter((t) => t.column === col && !needsAttention(t));
+              if (col === 'attention' && !laneTasks.length) return null;
               return (
                 <section key={col} className={'lane ' + col}>
                   <h2>
                     <i className="lane-dot" aria-hidden="true" />
-                    {columns[col]} <span>{laneTasks.length}</span>
+                    {col === 'attention' ? '需处理' : columns[col]} <span>{laneTasks.length}</span>
                   </h2>
                   {laneTasks.map((t) => (
                     <button className="card" data-status={t.status} key={t.id} onClick={() => void openTask(t.id)}>
@@ -678,7 +762,7 @@ export function BoardPage({ openPlans, openStart = () => { location.hash = 'star
                           </span>
                         </small>
                       )}
-                      {t.reason && <small className="card-meta">{t.reason}</small>}
+                      {t.reason && <small className="card-meta warn">{reasonText(t.reason)}</small>}
                     </button>
                   ))}
                   {!laneTasks.length && <p className="lane-empty">暂无任务</p>}

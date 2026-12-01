@@ -1,3 +1,4 @@
+import { defaultMaxOutputTokens } from '@concordia/protocol/chat-output';
 import { throwUpstreamError } from './upstream-error.ts';
 import type { ModelAction, ModelEvent, ModelMessage, ModelTool, ProviderConfig } from './model-types.ts';
 import { action, list, obj, readJson, sse, string, usage, type Dictionary } from './wire.ts';
@@ -39,7 +40,7 @@ export function geminiBody(config: ProviderConfig, messages: ModelMessage[], too
     else contents.push({ role, parts });
   }
   const params = { ...config.params };
-  const generationConfig: Dictionary = { maxOutputTokens: config.maxOutputTokens ?? 1024 };
+  const generationConfig: Dictionary = { maxOutputTokens: config.maxOutputTokens ?? defaultMaxOutputTokens };
   for (const [key, wire] of Object.entries({
     temperature: 'temperature',
     top_p: 'topP',

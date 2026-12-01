@@ -1,4 +1,4 @@
-import { chatOutputLimit, type ChatOutputField } from '@concordia/protocol/chat-output';
+import { chatOutputLimit, probeMaxOutputTokens, type ChatOutputField } from '@concordia/protocol/chat-output';
 import { z } from 'zod';
 
 export interface GatewayConfig {
@@ -124,7 +124,7 @@ export async function validateGateway(
     return failure('超时须为正整数毫秒且不超过系统定时器上限');
 
   let limit;
-  try { limit = chatOutputLimit(config.outputTokenField, config.maxOutputTokens); }
+  try { limit = chatOutputLimit(config.outputTokenField, config.maxOutputTokens ?? probeMaxOutputTokens); }
   catch { return failure('Chat 输出上限字段或数值无效'); }
   const timeout = AbortSignal.timeout(timeoutMs);
   const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;

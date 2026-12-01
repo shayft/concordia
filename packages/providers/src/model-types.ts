@@ -64,6 +64,8 @@ export interface StreamOptions {
   maxContextBytes?: number;
   stream?: boolean;
   signal?: AbortSignal;
+  /** Overrides the connection's output ceiling for this request only. */
+  maxOutputTokens?: number;
 }
 export interface ModelProvider {
   stream(messages: ModelMessage[], tools?: ModelTool[], options?: StreamOptions): AsyncIterable<ModelEvent>;

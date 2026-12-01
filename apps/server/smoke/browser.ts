@@ -135,6 +135,7 @@ async function smoke() {
     await page.getByRole('button', { name: '生成方案', exact: true }).click();
     await page.locator('.team-card').filter({ hasText: '调研员' }).waitFor();
     await page.getByText('需要 客群洞察', { exact: true }).waitFor();
+    await page.locator('.readiness li.ok').filter({ hasText: '本机网关' }).waitFor();
     assert.ok(!mutations.some((path) => path.endsWith('/start')));
     phase = '点一次开始执行，全部任务自动派发并验收';
     await page.getByRole('button', { name: '开始执行', exact: true }).click();
@@ -164,6 +165,7 @@ async function smoke() {
       '/api/connections',
       '/api/models',
       '/api/autoplan',
+      '/api/autoplan/:id/readiness',
       '/api/autoplan/:id/start',
     ]);
     phase = '服务器模式：未登录跳转登录页，密码登录后进入新需求，退出后回到登录页';

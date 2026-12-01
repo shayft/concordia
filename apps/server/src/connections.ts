@@ -45,9 +45,44 @@ class CatalogError extends Error {
   constructor(readonly statusCode: number, message: string) { super(message); }
 }
 
+const fieldNames: Record<string, string> = {
+  id: '标识（以字母或数字开头，只含英文、数字、点、下划线或连字符）',
+  name: '显示名称',
+  baseUrl: 'API 地址（需以 https:// 开头；本机服务可用 http://127.0.0.1 或 http://localhost；不能带用户名、查询参数或 #）',
+  credentialRef: '凭据引用（keychain:名称、env:变量名 或 secret:标识）',
+  headerRefs: '请求头凭据引用',
+  endpoint: '自定义端点',
+  timeoutMs: '超时',
+  maxOutputTokens: '最大输出 tokens（1 到 65536）',
+  maxConcurrent: '最大并发数（1 到 1024）',
+  modelId: '模型 ID',
+  connectionId: '连接',
+  role: '职责',
+  systemPrompt: '系统提示词',
+  params: '模型参数',
+  pricing: '价格',
+  executable: '可执行文件路径',
+  cwd: '工作目录',
+};
+type Issue = { code?: string; path: PropertyKey[]; errors?: Issue[][] };
+/** Field names behind a validation failure. For API-or-CLI unions, report the branch matching the chosen protocol. */
+function invalidFields(issues: readonly Issue[]): string[] {
+  return issues.flatMap(issue => {
+    if (issue.code === 'invalid_union' && issue.errors?.length) {
+      const branches = issue.errors.filter(branch => !branch.some(inner => inner.path[0] === 'kind'));
+      const best = (branches.length ? branches : issue.errors).reduce((a, b) => (b.length < a.length ? b : a));
+      return invalidFields(best);
+    }
+    const field = issue.path[0];
+    return field === undefined ? [] : [String(field)];
+  });
+}
 function parse<T extends z.ZodType>(schema: T, document: unknown): z.output<T> {
   const result = schema.safeParse(document);
-  if (!result.success) throw new CatalogError(400, '配置字段或取值无效。凭据只能填写系统引用。');
+  if (!result.success) {
+    const fields = [...new Set(invalidFields(result.error.issues))].map(field => fieldNames[field] ?? field).slice(0, 4);
+    throw new CatalogError(400, fields.length ? '这些字段无效：' + fields.join('；') + '。' : '配置字段或取值无效。');
+  }
   return result.data;
 }
 
@@ -213,8 +248,19 @@ export function registerConnectionRoutes(app: FastifyInstance, db: DatabaseSync,
         mutate(db, () => {
           const previous = find(db, key, request.params.id);
           checkIdle(key, request.params.id);
-          // Models entered with an API connection belong to it. Members still block deletion.
-          if (key === 'connections') db.prepare('DELETE FROM catalog_models WHERE connection_id = ? AND id NOT IN (SELECT model_id FROM members WHERE model_id IS NOT NULL)').run(request.params.id);
+          const users = (column: 'connection_id' | 'model_id', generated: boolean) => db.prepare(
+            'SELECT document FROM members WHERE ' + column + ' = ? AND json_extract(document, \'$.generatedFor\') IS ' + (generated ? 'NOT NULL' : 'NULL'),
+          ).all(request.params.id).map(row => (JSON.parse(String(row.document)) as Member).name);
+          if (key === 'connections' || key === 'models') {
+            const manual = users(key === 'connections' ? 'connection_id' : 'model_id', false);
+            if (manual.length) throw new CatalogError(409, '还有岗位在使用这个' + (key === 'connections' ? '连接' : '模型') + '：'
+              + manual.slice(0, 5).join('、') + (manual.length > 5 ? ' 等 ' + manual.length + ' 个' : '') + '。请先删除这些岗位或改绑到其他' + (key === 'connections' ? '连接' : '模型') + '。');
+            // Members a prompt-first plan generated go with the connection or model they were built on.
+            db.prepare('DELETE FROM members WHERE ' + (key === 'connections' ? 'connection_id' : 'model_id') + ' = ? AND json_extract(document, \'$.generatedFor\') IS NOT NULL')
+              .run(request.params.id);
+          }
+          // Models entered with an API connection belong to it.
+          if (key === 'connections') db.prepare('DELETE FROM catalog_models WHERE connection_id = ?').run(request.params.id);
           db.prepare('DELETE FROM ' + table + ' WHERE id = ?').run(request.params.id);
           if (key === 'connections') options.secrets?.delete(request.params.id);
           recordDecision(db, key + '.deleted', null, { before: configSnapshot(previous) });

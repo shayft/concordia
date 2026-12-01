@@ -8,8 +8,9 @@ type Client = { post(path: string, body: unknown): Promise<Response> };
  * A loopback Chat Completions gateway standing in for a model. Each request is answered with
  * JSON actions that publish every slot the task produces and then submit the result.
  */
-export async function fakeGateway(options: { plan?: string } = {}) {
+export async function fakeGateway(options: { plan?: string; failTasks?: number } = {}) {
   const requests: string[] = [];
+  let failures = options.failTasks ?? 0;
   const server = createServer(async (req, res) => {
     if (req.method !== 'POST' || req.url !== '/v1/chat/completions') {
       res.writeHead(404).end();
@@ -33,6 +34,11 @@ export async function fakeGateway(options: { plan?: string } = {}) {
       res.end('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n');
       return;
     }
+    if (failures > 0) {
+      failures--;
+      res.writeHead(400, { 'content-type': 'application/json' }).end('{"error":{"message":"rejected"}}');
+      return;
+    }
     const actions = [
       ...produces.map(slotId => ({ type: 'publish_artifact', slotId, content: '交付 · ' + slotId })),
       { type: 'submit_result', summary: '已完成' },
@@ -47,6 +53,8 @@ export async function fakeGateway(options: { plan?: string } = {}) {
   return {
     baseUrl: 'http://127.0.0.1:' + address.port + '/v1',
     requests,
+    /** Reject the next `count` task requests with HTTP 400. Planning requests are never rejected. */
+    failNext(count: number) { failures = count; },
     close: () => new Promise<void>(resolve => server.close(() => resolve())),
   };
 }

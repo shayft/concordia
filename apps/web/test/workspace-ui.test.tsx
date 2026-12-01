@@ -961,7 +961,7 @@ it('新需求：一句话生成方案，展示团队与任务，点一次开始�
       { id: 'a1-writer', name: '撰稿人', role: '撰写方案', connectionId: 'gw', modelId: 'gw-fast', enabled: true },
     ],
     spec: {
-      id: 'auto-a1', title: '开业方案', goal: '写一份开业方案', acceptance: ['包含预算表'], maxCalls: 16,
+      id: 'auto-a1', title: '开业方案', goal: '写一份开业方案', acceptance: ['包含预算表'], maxCalls: 16, requiredSlots: ['plan'],
       agents: [{ id: 'a1-research', name: '调研员', connection: 'gw', role: 'member' }, { id: 'a1-writer', name: '撰稿人', connection: 'gw', role: 'lead' }],
       slots: [{ id: 'notes', title: '调研笔记' }, { id: 'plan', title: '开业方案' }],
       tasks: [
@@ -974,7 +974,11 @@ it('新需求：一句话生成方案，展示团队与任务，点一次开始�
   const openBoard = vi.fn();
   serve = (path) => {
     if (path === '/api/autoplan/resources')
-      return [{ connection: 'gw', name: '网关', kind: 'chat-completions', type: 'api', models: [{ id: 'gw-fast', modelId: 'fast-1', name: 'fast-1' }] }];
+      return { resources: [{ connection: 'gw', name: '网关', kind: 'chat-completions', type: 'api', models: [{ id: 'gw-fast', modelId: 'fast-1', name: 'fast-1' }] }],
+        excluded: [{ connection: 'cc', name: 'Claude Code', reason: '需要在连接设置里勾选「已在 Claude Code 的 /status 核对没有受管设置」' }] };
+    if (path === '/api/autoplan/req-1/readiness') return [{ connection: 'gw', name: '网关', ok: true, message: '就绪' }];
+    if (path === '/api/plans') return [{ id: 'auto-old', title: '上一个需求', active: false }];
+    if (path === '/api/plans/auto-old/activate') return { active: 'auto-old' };
     if (path === '/api/catalog')
       return { connections: [{ id: 'gw', name: '网关', kind: 'chat-completions', baseUrl: 'https://gw.invalid/v1', enabled: true }],
         models: [{ id: 'gw-fast', name: 'fast-1', connectionId: 'gw', modelId: 'fast-1', enabled: true }], members: [], pools: [] };
@@ -995,10 +999,22 @@ it('新需求：一句话生成方案，展示团队与任务，点一次开始�
   expect(polls).toBeGreaterThan(0);
   expect(container.textContent).toContain('调研员');
   expect(container.textContent).toContain('需要 调研笔记');
-  expect(container.textContent).toContain('最多 16 次模型调用');
+  expect(container.querySelector<HTMLInputElement>('[aria-label="最多模型调用次数"]')?.value).toBe('16');
+  expect(container.textContent).toContain('Claude Code：需要在连接设置里勾选');
+  expect(requests.find((r) => r.path === '/api/autoplan/req-1/readiness')?.body).toEqual({ connections: ['gw'] });
+  expect(container.textContent).toContain('就绪');
   expect(requests.some((r) => r.path.endsWith('/start'))).toBe(false);
+  // The upstream task cannot be deleted while another task needs its deliverable.
+  const deletes = [...container.querySelectorAll<HTMLButtonElement>('.task-plan .text-button.danger')];
+  expect(deletes.map((b) => b.disabled)).toEqual([true, false]);
+  await click(deletes[1]);
+  expect(container.textContent).not.toContain('需要 调研笔记');
   await click(button('开始执行'));
-  expect(requests.at(-1)).toMatchObject({ path: '/api/autoplan/req-1/start', method: 'POST', body: {} });
+  const start = requests.at(-1)!;
+  expect(start).toMatchObject({ path: '/api/autoplan/req-1/start', method: 'POST' });
+  const edited = (start.body as { draft: { spec: { tasks: { id: string }[]; requiredSlots: string[] } } }).draft;
+  expect(edited.spec.tasks.map((t) => t.id)).toEqual(['research']);
+  expect(edited.spec.requiredSlots).toEqual(['notes']);
   expect(openBoard).toHaveBeenCalledOnce();
 });
 it('在第二个网关验证框添加首个模型，取消或保存均回到原网关，未授权前不发请求', async () => {

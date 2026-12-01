@@ -3,7 +3,7 @@ import { captureLegacyWaits, recordWaits, waitTime } from './timing.ts';
 import type { ModelSnapshot } from '@concordia/protocol/pricing';
 import { exhausted } from './budget.ts';
 import { platformActionSchema } from '@concordia/protocol';
-import { workflowSpecSchema, type PlanPreview, type WorkflowSpec } from '@concordia/protocol/workflow';
+import { defaultContextBytes, inlineInputBytes, workflowSpecSchema, type PlanPreview, type WorkflowSpec } from '@concordia/protocol/workflow';
 import type { CoreDependencies } from './index.ts';
 import {
   activePlan,
@@ -366,7 +366,7 @@ export class Scheduler {
             const version = entity(s.versions, ver);
             const content = this.deps.storage.getContent(version.contentRef);
             const utf8Bytes = new TextEncoder().encode(content).byteLength;
-            const inlineLimit = Math.min(4096, Math.floor((plan.maxContextTokens ?? 128_000) / 8));
+            const inlineLimit = Math.min(inlineInputBytes, Math.floor((plan.maxContextTokens ?? defaultContextBytes) / 4));
             return [slot, options.readArtifacts && version.kind === 'text' && utf8Bytes > inlineLimit
               ? { versionId: ver, utf8Bytes, readWith: 'read_artifact' }
               : content];
@@ -384,7 +384,7 @@ export class Scheduler {
       };
       const encoded = JSON.stringify(context);
       // Byte count conservatively bounds byte-level tokenizer input even for non-ASCII text.
-      if (new TextEncoder().encode(encoded).byteLength > (plan.maxContextTokens ?? 128_000))
+      if (new TextEncoder().encode(encoded).byteLength > (plan.maxContextTokens ?? defaultContextBytes))
         throw new Error('输入超过上下文限制');
       const execution: Execution = {
         ...(options.approvalId && { approvalId: options.approvalId }),

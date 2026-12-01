@@ -1,3 +1,4 @@
+import { defaultMaxOutputTokens } from '@concordia/protocol/chat-output';
 import { throwUpstreamError } from './upstream-error.ts';
 import type {
   ModelEvent,
@@ -37,7 +38,7 @@ export function responsesBody(
     input,
     store: false,
     stream,
-    max_output_tokens: config.maxOutputTokens ?? 1024,
+    max_output_tokens: config.maxOutputTokens ?? defaultMaxOutputTokens,
     ...(tools.length && {
       tools: tools.map((t) => ({
         type: 'function',

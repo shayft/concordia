@@ -72,6 +72,8 @@ export const catalogModelSchema = z.strictObject({
 export const memberSchema = z.strictObject({
   ...common, role: label, connectionId: id, modelId: id.optional(),
   systemPrompt: z.string().max(12000).optional(), reportsTo: id.optional(),
+  /** Set when a prompt-first plan created this member: the plan it was designed for. */
+  generatedFor: id.optional(),
   allowedActions: z.array(z.enum(actionTools.map(tool => tool.name))).max(actionTools.length)
     .refine(items => new Set(items).size === items.length).optional(),
 });
