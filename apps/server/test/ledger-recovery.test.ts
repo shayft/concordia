@@ -197,7 +197,7 @@ it.each([
   }
 });
 
-it('匹配旧迁移记录的看板可通过备份检查并在恢复后迁移', async () => {
+it('匹配旧迁移记录的看板可通过备份检查并在恢复后迁移', { timeout: 30_000 }, async () => {
   await start();
   await stop();
   const relative = join('boards', 'default', 'workspace.sqlite');

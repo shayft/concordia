@@ -105,7 +105,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
         shell: bash
-      - name: Serve, simulate, upgrade, back up, recover, and roll back
+      - name: Serve, deliver, upgrade, back up, recover, and roll back
         run: node installed/concordia/scripts/release/lifecycle.mjs previous installed/concordia
 
   provenance:

@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { execFile, fork } from 'node:child_process';
 import { once } from 'node:events';
 import { rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { text } from 'node:stream/consumers';
 
 import { existingDirectory } from './paths.mjs';
 
@@ -38,8 +40,8 @@ async function withService(source, data, action) {
     const headers = { origin, cookie };
     const proof = exchange.headers.get('x-concordia-session');
     if (proof) headers['x-concordia-session'] = proof;
-    const request = async (path, body) => {
-      const scoped = { ...headers };
+    const request = async (path, body, extra = {}) => {
+      const scoped = { ...headers, ...extra };
       if (body !== undefined && proof) {
         const current = await request('/api/workspaces');
         scoped['x-concordia-workspace'] = current.active;
@@ -48,7 +50,7 @@ async function withService(source, data, action) {
       const resp = await fetch(origin + path, body === undefined ? { headers } : {
         method: 'POST', headers: { ...scoped, 'content-type': 'application/json' }, body: JSON.stringify(body),
       });
-      if (!resp.ok) throw new Error('模拟演练接口返回 ' + resp.status + '：' + path);
+      if (!resp.ok) throw new Error('演练接口返回 ' + resp.status + '：' + path + ' ' + (await resp.text()).slice(0, 300));
       return resp.json();
     };
     const home = await fetch(origin + '/', { headers });
@@ -64,7 +66,7 @@ async function withService(source, data, action) {
 
 async function snapshot(request) {
   const board = await request('/api/board');
-  assert.ok(board.acceptance?.integration && board.executions.length > 0, '模拟主卡尚未验收');
+  assert.ok(board.acceptance?.integration && board.executions.length > 0, '主卡尚未验收');
   const artifact = await request('/api/versions/' + board.acceptance.integration);
   assert.ok(artifact.content.length > 0, '交付正文丢失');
   const approvals = [];
@@ -86,6 +88,71 @@ async function snapshot(request) {
     executions: board.executions.map(({ id, status }) => [id, status]), integration: artifact.content,
   };
 }
+/**
+ * A loopback Chat Completions endpoint standing in for a paid model. Each task request is
+ * answered with JSON actions that publish every slot the task produces, then submit the result.
+ */
+async function loopbackGateway() {
+  const server = createServer(async (req, res) => {
+    if (req.method !== 'POST' || req.url !== '/v1/chat/completions') { res.writeHead(404).end(); return; }
+    let produces = [];
+    for (const message of JSON.parse(await text(req)).messages) {
+      if (typeof message.content !== 'string') continue;
+      try {
+        const prompt = JSON.parse(message.content);
+        if (Array.isArray(prompt.produces)) produces = prompt.produces.map(String);
+      } catch { /* Instructions and tool results are not task prompts. */ }
+    }
+    const actions = [
+      ...produces.map(slotId => ({ type: 'publish_artifact', slotId, content: '交付 · ' + slotId })),
+      { type: 'submit_result', summary: '已完成' },
+    ];
+    const chunk = { choices: [{ index: 0, delta: { content: JSON.stringify({ actions }) }, finish_reason: 'stop' }] };
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n');
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return {
+    baseUrl: 'http://127.0.0.1:' + server.address().port + '/v1',
+    close: () => new Promise(resolve => server.close(() => resolve())),
+  };
+}
+
+/**
+ * The candidate has no simulated run. Register a loopback connection and two members, then run
+ * a writer → reviewer delivery through the real dispatch path and accept both tasks and the plan.
+ */
+async function deliver(request, baseUrl) {
+  await request('/api/connections', { id: 'rehearsal', name: '回环网关', kind: 'chat-completions', baseUrl, maxConcurrent: 4 });
+  await request('/api/models', { id: 'rehearsal-model', connectionId: 'rehearsal', name: '演练模型', modelId: 'local-rehearsal', toolMode: 'json' });
+  for (const id of ['writer', 'reviewer'])
+    await request('/api/members', { id, name: id, role: '演练岗位', connectionId: 'rehearsal', modelId: 'rehearsal-model' });
+  const spec = {
+    id: 'delivery', title: '交付', goal: '完成一次交付', acceptance: ['交付物可读'],
+    agents: [{ id: 'writer', name: '撰写', connection: 'rehearsal' }, { id: 'reviewer', name: '审查', connection: 'rehearsal' }],
+    slots: [{ id: 'draft', title: '草稿' }, { id: 'integration', title: '联调结果' }],
+    tasks: [
+      { id: 'write', title: '撰写草稿', owner: 'writer', produces: ['draft'] },
+      { id: 'review', title: '审查联调', owner: 'reviewer', consumes: [{ slotId: 'draft' }], produces: ['integration'] },
+    ],
+    requiredSlots: ['integration'],
+  };
+  await request('/api/spec/apply', { spec, expectedRevision: (await request('/api/board')).revision, approved: true });
+  // A paid dispatch carries the stamp of the call route the page showed for approval.
+  const { stamp } = await request('/api/approval-route?purpose=dispatch&maxCalls=4');
+  await request('/api/dispatch', { approved: true, maxCalls: 4 }, { 'x-concordia-approval': stamp });
+  const deadline = Date.now() + 60_000;
+  for (;;) {
+    for (const task of (await request('/api/board')).tasks.filter(t => t.status === 'review'))
+      await request('/api/tasks/' + task.id + '/control', { action: 'accept', expectedExecutionId: task.reviewExecutionId });
+    const board = await request('/api/board');
+    if (board.tasks.every(t => t.status === 'done') && board.acceptanceCandidate)
+      return request('/api/accept', { expected: board.acceptanceCandidate });
+    assert.ok(Date.now() < deadline, '交付未在时限内完成：' + board.tasks.map(t => t.id + '=' + t.status).join(', '));
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+}
+
 async function copyState(source, mode, from, to) {
   try {
     // Invoke the installed backup CLI directly. A separate tsx CLI launcher opens
@@ -119,13 +186,16 @@ try {
     assert.deepEqual(await snapshot(request), legacy, '候选直接恢复旧版备份后未保留验收或交付正文');
     assert.equal((await request('/api/workspaces')).workspaces.length, 1);
   });
-  let addedWorkspace;
-  const current = await withService(candidate, data, async request => {
-    assert.deepEqual(await snapshot(request), legacy, '升级未保留旧版验收和正文');
-    addedWorkspace = (await request('/api/workspaces', { name: '候选模拟验收' })).active;
-    await request('/api/demo/run', {});
-    return snapshot(request);
-  });
+  let addedWorkspace, current;
+  const gateway = await loopbackGateway();
+  try {
+    current = await withService(candidate, data, async request => {
+      assert.deepEqual(await snapshot(request), legacy, '升级未保留旧版验收和正文');
+      addedWorkspace = (await request('/api/workspaces', { name: '候选验收' })).active;
+      await deliver(request, gateway.baseUrl);
+      return snapshot(request);
+    });
+  } finally { await gateway.close(); }
   const migrated = versions(data);
   assert.deepEqual(versions(imported), migrated, '旧备份转换与原位升级得到不同数据库版本');
   assert.ok(migrated.every((v, i) => v > originalVersions[i]), '候选未升级所有已知旧库');
@@ -143,6 +213,6 @@ try {
     assert.equal((await request('/api/workspaces')).workspaces.length, 1);
   });
   assert.deepEqual(versions(rollback), originalVersions);
-  console.log('模拟交付、旧备份由候选直接恢复、原位升级、候选备份恢复和旧版回退均通过。SQLite 版本 ' +
+  console.log('旧版模拟交付、候选经回环网关的真实调度交付、旧备份由候选直接恢复、原位升级、候选备份恢复和旧版回退均通过。SQLite 版本 ' +
     originalVersions.join('/') + ' → ' + migrated.join('/') + ' → ' + versions(rollback).join('/') + '。');
 } finally { await rm(scratch, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 }); }
