@@ -1,10 +1,12 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { lstat, readFile, readdir } from 'node:fs/promises';
+import type { IncomingMessage } from 'node:http';
+import type { Socket } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { healthResponseSchema } from '@concordia/protocol';
-import Fastify, { type FastifyRequest } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { registerApplication } from './application.ts';
 
 const webDirectory = fileURLToPath(new URL('../../web/dist/', import.meta.url));
@@ -193,6 +195,27 @@ function loginThrottle() {
   };
 }
 
+/**
+ * Browsers and fetch clients open spare connections before they need them. Node counts a
+ * connection that has not sent its first request as busy, and `server.close()` stops the
+ * header timeout that would end it, so shutdown would wait until the client gives it up.
+ * Drop such connections once closing starts; requests already in progress still finish.
+ */
+function dropUnusedConnectionsOnClose(app: FastifyInstance) {
+  const unused = new Set<Socket>();
+  let closing = false;
+  app.server.on('connection', (socket: Socket) => {
+    if (closing) return void socket.destroy();
+    unused.add(socket);
+    socket.once('close', () => unused.delete(socket));
+  });
+  app.server.on('request', (request: IncomingMessage) => unused.delete(request.socket));
+  app.addHook('preClose', async () => {
+    closing = true;
+    for (const socket of unused) socket.destroy();
+  });
+}
+
 export async function startLocalServer(directory = webDirectory, dataDirectory?: string, options: ServerOptions = {}) {
   const files = await loadWebFiles(directory);
   const serverMode = options.password !== undefined;
@@ -200,6 +223,7 @@ export async function startLocalServer(directory = webDirectory, dataDirectory?:
   const publicOrigin = options.publicOrigin ? new URL(options.publicOrigin).origin : undefined;
   // Forwarded headers count only from proxies on this host or a private network (Docker, LAN).
   const app = Fastify({ logger: false, bodyLimit: 256 * 1024, trustProxy: serverMode ? 'loopback, linklocal, uniquelocal' : false });
+  dropUnusedConnectionsOnClose(app);
   let launchToken: string | undefined = randomBytes(32).toString('base64url');
   const session = randomBytes(32).toString('base64url');
   // Cookies on loopback are shared across ports. Static assets use an instance-specific

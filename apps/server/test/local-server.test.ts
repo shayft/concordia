@@ -1,6 +1,8 @@
 import { browserSession } from './browser-session.ts';
+import { once } from 'node:events';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -127,6 +129,17 @@ describe('本地服务的启动和访问边界', () => {
     } finally {
       await other.close();
     }
+  });
+
+  it('关闭服务时不等待浏览器预先打开、尚未发出请求的连接', async () => {
+    const spare = connect(Number(launch.port), launch.hostname);
+    spare.on('error', () => {});
+    await once(spare, 'connect');
+    // Connections are accepted in order, so once this request is answered the server holds the spare one.
+    expect((await fetch(launch)).status).toBe(200);
+    const dropped = once(spare, 'close');
+    await server.close();
+    await dropped;
   });
 
 });
