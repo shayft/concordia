@@ -2973,9 +2973,10 @@ details.change[open] > summary {
   gap: 10px;
 }
 .team-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 10px 12px;
   padding: 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -3066,6 +3067,8 @@ details.change[open] > summary {
   height: 13px;
 }
 .team-card select {
+  grid-column: 1 / -1;
+  width: 100%;
   max-width: 100%;
   min-height: 30px;
   padding-top: 4px;
@@ -3135,6 +3138,16 @@ details.change[open] > summary {
   width: 84px;
   min-height: 30px;
   padding: 3px 8px;
+}
+.history-requests .history {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px;
+}
+.history-requests .history > div {
+  min-width: 0;
 }
 .history-requests .history button {
   flex: none;

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useResource } from './api.ts';
-import { Empty, Notice } from './ui.tsx';
+import { Empty, Notice, formatTime } from './ui.tsx';
 
 interface Decision {
   seq: number; id: string; created: number; session: string; action: string;
@@ -16,7 +16,7 @@ export function GovernanceHistory() {
       <button className="text-button" onClick={() => before ? setBefore(undefined) : void page.reload()}>查看最新记录</button></div>
     <Notice error={page.error} />
     {page.data?.items.map(row => <details className="event" key={row.id}>
-      <summary><span className="seq">#{row.seq}</span> <code className="event-type">{row.action}</code> <small>{new Date(row.created).toLocaleString()}</small></summary>
+      <summary><span className="seq">#{row.seq}</span> <code className="event-type">{row.action}</code> <small>{formatTime(row.created)}</small></summary>
       <dl className="meta"><dt>服务会话</dt><dd>{row.session}</dd><dt>决定编号</dt><dd>{row.id}</dd>
         <dt>关联调用</dt><dd>{row.calls.map(c => [c.status,c.outcome].filter(Boolean).join(' / ') + ' × ' + c.count).join('，') || '无'}</dd>
         <dt>执行和规划</dt><dd>{[...row.executions.map(e => [e.execution,e.status]), ...row.plans.map(p => [p.id,p.status])]

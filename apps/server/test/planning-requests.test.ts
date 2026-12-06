@@ -81,7 +81,7 @@ it('批准的名单与实际发给负责人的字段一致，未选岗位不能�
   expect(sent[0].prompt.members).toEqual(approved.roster);
   expect(sent[0].body).not.toContain('OTHER_WORKSPACE_PUBLIC_MARKER');
   frame(sent[0].res, JSON.stringify(spec('elsewhere')), true);
-  await vi.waitFor(async () => expect((await list())[0]).toMatchObject({ id: job.id, status: 'failed', hasResult: false }));
+  await vi.waitFor(async () => expect((await list())[0]).toMatchObject({ id: job.id, kind: 'roster', status: 'failed', hasResult: false }));
   expect((await ui.get(path + '/' + job.id + '/result')).status).toBe(409);
   expect((await (await ui.get('/api/board')).json()).spec).toBeNull();
   expect(sent).toHaveLength(1);

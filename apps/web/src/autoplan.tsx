@@ -316,19 +316,20 @@ export function AutoplanPage({ workspace, openBoard, openConnections }: {
                   <div>
                     <strong>{m.name}{lead && <span className="tag">负责人</span>}</strong>
                     <p>{m.role}</p>
-                    <select
-                      aria-label={m.name + ' 使用的模型'}
-                      value={options.some((o) => o.value === run) ? run : ''}
-                      onChange={(e) => setMemberRun(m.id, e.target.value)}
-                    >
-                      {!options.some((o) => o.value === run) && (
-                        <option value="">{connectionName(m.connectionId)}（不可用，请换一个）</option>
-                      )}
-                      {options.map((o) => (
-                        <option key={o.value} value={o.value}>{o.label}</option>
-                      ))}
-                    </select>
                   </div>
+                  <select
+                    aria-label={m.name + ' 使用的模型'}
+                    title={options.find((o) => o.value === run)?.label}
+                    value={options.some((o) => o.value === run) ? run : ''}
+                    onChange={(e) => setMemberRun(m.id, e.target.value)}
+                  >
+                    {!options.some((o) => o.value === run) && (
+                      <option value="">{connectionName(m.connectionId)}（不可用，请换一个）</option>
+                    )}
+                    {options.map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
                 </article>
               );
             })}

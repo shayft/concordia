@@ -1,6 +1,14 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { Icon, type IconName } from './icons.tsx';
 
+const timeFormat = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+});
+/** Timestamps in the Chinese UI read the same whatever language the browser is set to. */
+export function formatTime(time: number | string | Date) {
+  return timeFormat.format(new Date(time));
+}
+
 export function Notice({ error, message }: { error?: string; message?: string }) {
   return error ? (
     <div className="notice error" role="alert">

@@ -11,7 +11,9 @@ type Row = {
 };
 const fields = 'id,member,selected_ids,status,started,finished,phase,progress_bytes,result_ref,request_hash,error';
 function summary(row: Row): PlanningRequest {
-  return { id: row.id, member: row.member, memberIds: JSON.parse(row.selected_ids), started: row.started,
+  const memberIds = JSON.parse(row.selected_ids) as string[];
+  // Roster plans need at least one member; autoplans are started with an empty roster.
+  return { id: row.id, member: row.member, kind: memberIds.length ? 'roster' : 'autoplan', memberIds, started: row.started,
     finished: row.finished, phase: row.phase, progressBytes: row.progress_bytes, status: row.status,
     hasResult: row.status === 'proposed' && row.result_ref !== null, ...(row.error && { error: row.error }) };
 }

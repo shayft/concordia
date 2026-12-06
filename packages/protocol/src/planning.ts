@@ -6,6 +6,8 @@ export interface PlanningMember { id: string; name: string; connection: string; 
 export interface PlanningRequest {
   id: string;
   member: string;
+  /** `autoplan` comes from the 新需求 page and carries its own team; `roster` is a lead-generated spec. */
+  kind: 'roster' | 'autoplan';
   memberIds: string[];
   started: number;
   finished: number | null;

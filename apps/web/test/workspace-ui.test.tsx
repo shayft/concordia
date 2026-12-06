@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CatalogPage } from '../src/catalog.tsx';
 import { PlansPage } from '../src/plans.tsx';
 import { AutoplanPage } from '../src/autoplan.tsx';
+import { formatTime } from '../src/ui.tsx';
 
 let dom: Window;
 let root: Root;
@@ -252,6 +253,10 @@ it('主卡验收弹窗保持打开时看到的快照，看板刷新不会替换�
   expect(container.textContent).toContain('验收快照已改变');
 });
 
+it('时间按中文格式显示，与浏览器语言无关', () => {
+  expect(formatTime(68000)).toMatch(/^1970\/01\/01 \d{2}:\d{2}:08$/u);
+});
+
 it('任务详情区分依赖等待和排队，旧记录保留未知，普通进度按需加载', async () => {
   const { BoardPage } = await import('../src/board.tsx');
   const task = {
@@ -283,7 +288,7 @@ it('任务详情区分依赖等待和排队，旧记录保留未知，普通进�
   await click(card);
   expect(requests.filter(r => r.path === '/api/board')).toHaveLength(2);
   expect(container.textContent).toContain('等待依赖 至少 1 分 8 秒');
-  expect(container.textContent).toContain('开始时间未知，截至 ' + new Date(68000).toLocaleString() + ' 仍在等待');
+  expect(container.textContent).toContain('开始时间未知，截至 ' + formatTime(68000) + ' 仍在等待');
   expect(container.textContent).toContain('可运行样例（测试成员）');
   expect(container.textContent).toContain('正在整理样例');
   task.progressRef = 'second';

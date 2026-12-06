@@ -91,6 +91,8 @@ it('输入目标后生成方案，点一次开始执行即自动派发、自动�
       return current;
     });
     expect(status.draft.team.map((m: { name: string }) => m.name)).toEqual(['调研员', '撰稿人']);
+    // The 计划与审批 page hides these: they carry their own team and cannot be loaded there.
+    expect(await json(ui.get('/api/workspaces/default/plan-requests'))).toMatchObject([{ id: request.id, kind: 'autoplan', memberIds: [] }]);
     // Nothing reaches the board or the catalog before the user starts the plan.
     expect((await json(ui.get('/api/board'))).spec).toBeNull();
     expect(await json(ui.get('/api/members'))).toEqual([]);

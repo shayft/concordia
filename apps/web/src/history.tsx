@@ -1,7 +1,7 @@
 import type { ExecutionCost } from '@concordia/protocol/pricing';
 import { useEffect } from 'react';
 import { api, browserFetch, useAction, useResource } from './api.ts';
-import { Empty, Notice, PageHeader } from './ui.tsx';
+import { Empty, Notice, PageHeader, formatTime } from './ui.tsx';
 import { Icon } from './icons.tsx';
 
 import { GovernanceHistory } from './governance-history.tsx';
@@ -67,7 +67,7 @@ export function HistoryPage({ events }: { events: number }) {
                 <details key={e.seq} className="event">
                   <summary>
                     <span className="seq">#{e.seq}</span> <code className="event-type">{e.type}</code>{' '}
-                    <small>{typeof e.data.time === 'number' && new Date(e.data.time).toLocaleString()}</small>
+                    <small>{typeof e.data.time === 'number' && formatTime(e.data.time)}</small>
                   </summary>
                   <pre>{JSON.stringify(e.data, null, 2)}</pre>
                 </details>
@@ -108,7 +108,7 @@ export function HistoryPage({ events }: { events: number }) {
                     <dt>连接</dt>
                     <dd>{row.connection}</dd>
                     <dt>开始时间</dt>
-                    <dd>{new Date(row.started).toLocaleString()}</dd>
+                    <dd>{formatTime(row.started)}</dd>
                     <dt>输入 / 输出 token</dt>
                     <dd>
                       {row.inputTokens ?? '未知'} / {row.outputTokens ?? '未知'}

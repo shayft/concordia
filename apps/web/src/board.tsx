@@ -5,7 +5,7 @@ import type { Catalog } from '@concordia/protocol/connections';
 import type { Scheduler } from '../../../packages/core/src/workflow.ts';
 import { api, browserFetch, useAction, useResource } from './api.ts';
 import { InspectionPanel, type Inspection } from './inspection.tsx';
-import { Avatar, Empty, Field, Meter, Modal, Notice, PageHeader } from './ui.tsx';
+import { Avatar, Empty, Field, Meter, Modal, Notice, PageHeader, formatTime } from './ui.tsx';
 import { Icon, type IconName } from './icons.tsx';
 import type { Worktrees } from './worktrees.tsx';
 
@@ -173,10 +173,10 @@ function TaskDetails({
             {task.waitTime.intervals.map((period, index) => (
               <li key={index}>
                 {{ waiting:'等待依赖', ready:'就绪排队', review:'等待验收' }[period.kind]} ·{' '}
-                {period.start === null ? '开始时间未知' : new Date(period.start).toLocaleString()}
+                {period.start === null ? '开始时间未知' : formatTime(period.start)}
                 {period.end === null
-                  ? '，截至 ' + new Date(task.waitTime.observedAt).toLocaleString() + ' 仍在等待'
-                  : ' 至 ' + new Date(period.end).toLocaleString()}
+                  ? '，截至 ' + formatTime(task.waitTime.observedAt) + ' 仍在等待'
+                  : ' 至 ' + formatTime(period.end)}
                 {period.blockedBy.map(({ slotId, owner }) => (
                   <span key={slotId}> · {slotName(slotId)}（{board.agents.find(a => a.id === owner)?.name ?? owner ?? '负责人未知'}）</span>
                 ))}
@@ -346,37 +346,37 @@ function TaskDetails({
           </div>
         </section>
       )}
-      <div className="control-row">
-        <div className="toolbar">
-          {['waiting', 'ready', 'running', 'decision', 'review'].includes(task.status) && (
-            <button disabled={control.busy} onClick={() => perform('pause')}>
-              <Icon name="pause" />
-              暂停
-            </button>
-          )}
-          {['paused', 'decision'].includes(task.status) && (
-            <button disabled={control.busy} onClick={() => perform('resume')}>
-              <Icon name="play" />
-              恢复
-            </button>
-          )}
-          {task.status === 'failed' && (
-            <button disabled={control.busy} onClick={() => perform('retry')}>
-              <Icon name="refresh" />
-              手动重试
-            </button>
-          )}
-          {!['cancelled', 'done', 'failed'].includes(task.status) && (
-            <button
-              className="danger"
-              disabled={control.busy}
-              onClick={() => (askCancel ? perform('cancel') : setAskCancel(true))}
-            >
-              {askCancel ? '确认取消本任务' : '取消任务'}
-            </button>
-          )}
-        </div>
-        {!['cancelled', 'done'].includes(task.status) && (
+      {!['cancelled', 'done'].includes(task.status) && (
+        <div className="control-row">
+          <div className="toolbar">
+            {['waiting', 'ready', 'running', 'decision', 'review'].includes(task.status) && (
+              <button disabled={control.busy} onClick={() => perform('pause')}>
+                <Icon name="pause" />
+                暂停
+              </button>
+            )}
+            {['paused', 'decision'].includes(task.status) && (
+              <button disabled={control.busy} onClick={() => perform('resume')}>
+                <Icon name="play" />
+                恢复
+              </button>
+            )}
+            {task.status === 'failed' && (
+              <button disabled={control.busy} onClick={() => perform('retry')}>
+                <Icon name="refresh" />
+                手动重试
+              </button>
+            )}
+            {task.status !== 'failed' && (
+              <button
+                className="danger"
+                disabled={control.busy}
+                onClick={() => (askCancel ? perform('cancel') : setAskCancel(true))}
+              >
+                {askCancel ? '确认取消本任务' : '取消任务'}
+              </button>
+            )}
+          </div>
           <div className="toolbar reassign">
             <select aria-label="改派负责人" value={owner} onChange={(e) => setOwner(e.target.value)}>
               {board.agents.map((a) => (
@@ -389,8 +389,8 @@ function TaskDetails({
               改派负责人
             </button>
           </div>
-        )}
-      </div>
+        </div>
+      )}
       <details>
         <summary>执行记录（{relevant.length}）</summary>
         {relevant.map((e) => (
@@ -399,7 +399,7 @@ function TaskDetails({
               {e.connection} · {e.status}
             </strong>
             <p>
-              {new Date(e.started).toLocaleString()} · {e.calls} 次调用
+              {formatTime(e.started)} · {e.calls} 次调用
             </p>
             <p className="mono">{e.id}</p>
             <pre>{JSON.stringify({ inputs: e.inputs, outputs: e.outputs, usage: e.usage }, null, 2)}</pre>

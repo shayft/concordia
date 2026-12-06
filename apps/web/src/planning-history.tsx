@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import type { PlanningRequest } from '@concordia/protocol/planning';
 import type { PlanPreview, WorkflowSpec } from '@concordia/protocol/workflow';
 import { api, useAction, useResource } from './api.ts';
-import { Notice } from './ui.tsx';
+import { Notice, formatTime } from './ui.tsx';
 import { Icon } from './icons.tsx';
 
 export type PlanningResult = { spec: WorkflowSpec; preview: PlanPreview | null };
@@ -24,7 +24,8 @@ export function PlanningHistory({ workspace, refreshKey, onLoad }: {
     window.addEventListener('focus', onFocus);
     return () => { clearInterval(timer); window.removeEventListener('focus', onFocus); };
   }, [reload]);
-  const rows = Array.isArray(data) ? data : [];
+  // 新需求 drafts carry their own team and are started from that page; they cannot be loaded here.
+  const rows = (Array.isArray(data) ? data : []).filter((row) => row.kind !== 'autoplan');
   if (!rows.length && !error) return null;
   return <section className="panel" aria-label="规划请求">
     <div className="panel-head">
@@ -38,7 +39,7 @@ export function PlanningHistory({ workspace, refreshKey, onLoad }: {
     {rows.map((row) => <article key={row.id} className={'planning-row ' + row.status}>
       {row.status === 'running' && <span className="spinner" aria-hidden="true" />}
       <div className="planning-info">
-        <p><strong>{row.member} · {statusLabels[row.status]}</strong> · {new Date(row.started).toLocaleString()}</p>
+        <p><strong>{row.member} · {statusLabels[row.status]}</strong> · {formatTime(row.started)}</p>
         <p className="muted">{row.status === 'running' && phaseLabels[row.phase] + ' · '}已记录回复 {row.progressBytes} 字节
           {row.memberIds.length > 0 && ' · 参与岗位 ' + row.memberIds.join('、')}</p>
       </div>
