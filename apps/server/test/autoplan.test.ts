@@ -167,7 +167,7 @@ describe('开始前修改方案与就绪检查', () => {
   });
 
   it('开始前检查读出缺失的 Key 和未确认的 Claude Code', async () => {
-    const checks = await connectionReadiness(db, ['gw', 'cc', 'gone'], () => false);
+    const checks = await connectionReadiness(db, ['gw', 'cc', 'gone'], () => false, async () => { throw new Error('不应读取密钥'); });
     expect(checks).toEqual([
       { connection: 'gw', name: '网关', ok: false, message: '还没有填写 API Key' },
       { connection: 'cc', name: 'Claude Code', ok: false, message: '需要在连接设置里勾选「已在 Claude Code 的 /status 核对没有受管设置」' },

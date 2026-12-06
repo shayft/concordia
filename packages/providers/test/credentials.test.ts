@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { isCredentialReference, readCredential, setSecretResolver, storeCredential } from '../src/credentials.js';
+import { credentialReader, isCredentialReference, readCredential, storeCredential } from '../src/credentials.js';
 
 const store = vi.hoisted(() => ({
   open: vi.fn(),
@@ -79,17 +79,18 @@ describe('服务器部署的凭据引用', () => {
     expect(store.open).not.toHaveBeenCalled();
   });
 
-  it('secret: 通过服务端登记的解析器读取网页保存的密钥', async () => {
+  it('secret: 只由所属服务的读取器解密，同一进程里的读取器互不影响', async () => {
     expect(isCredentialReference('secret:gateway')).toBe(true);
-    setSecretResolver(undefined);
     await expect(readCredential('secret:gateway')).rejects.toThrow('还没有保存密钥');
-    setSecretResolver(id => (id === 'gateway' ? 'sk-from-web' : undefined));
-    try {
-      expect(await readCredential('secret:gateway')).toBe('sk-from-web');
-      await expect(readCredential('secret:other')).rejects.toThrow('还没有保存密钥');
-      setSecretResolver(() => { throw new Error('bad tag'); });
-      await expect(readCredential('secret:gateway')).rejects.toThrow(/^无法解密已保存的密钥。请检查数据目录的主密钥。$/u);
-    } finally { setSecretResolver(undefined); }
+    const first = credentialReader(id => (id === 'gateway' ? 'sk-from-first' : undefined));
+    const second = credentialReader(id => (id === 'gateway' ? 'sk-from-second' : undefined));
+    expect(await first('secret:gateway')).toBe('sk-from-first');
+    expect(await second('secret:gateway')).toBe('sk-from-second');
+    expect(await first('secret:gateway')).toBe('sk-from-first');
+    await expect(first('secret:other')).rejects.toThrow('还没有保存密钥');
+    await expect(readCredential('secret:gateway')).rejects.toThrow('还没有保存密钥');
+    const damaged = credentialReader(() => { throw new Error('bad tag'); });
+    await expect(damaged('secret:gateway')).rejects.toThrow(/^无法解密已保存的密钥。请检查数据目录的主密钥。$/u);
     expect(store.open).not.toHaveBeenCalled();
   });
 });

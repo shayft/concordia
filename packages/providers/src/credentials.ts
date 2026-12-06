@@ -1,3 +1,5 @@
+import type { CredentialReader } from './model-types.ts';
+
 const service = 'Concordia';
 const namespace = 'keychain:';
 
@@ -18,12 +20,8 @@ export function isCredentialReference(value: string): boolean {
 /** Only these messages may leave the backend. Native errors can contain private data. */
 export class CredentialError extends Error {}
 
+/** Decrypts a key entered in the web UI, from the data directory of one server. */
 export type SecretResolver = (id: string) => string | undefined;
-let secretResolver: SecretResolver | undefined;
-/** The server registers its encrypted store here once the data directory is open. */
-export function setSecretResolver(resolver: SecretResolver | undefined) {
-  secretResolver = resolver;
-}
 
 function account(reference: string): string {
   if (!keychainPattern.test(reference)) {
@@ -46,7 +44,23 @@ function checkCancelled(signal?: AbortSignal): void {
   if (signal?.aborted) throw new CredentialError('凭据读取已取消。');
 }
 
-export async function readCredential(reference: string, signal?: AbortSignal): Promise<string> {
+/**
+ * Reads `keychain:` and `env:` references. A `secret:` reference belongs to the data directory
+ * of one server; read it with that server's `credentialReader`.
+ */
+export function readCredential(reference: string, signal?: AbortSignal): Promise<string> {
+  return read(reference, signal);
+}
+
+/**
+ * A reader bound to one server's encrypted store. Each server in a process keeps its own,
+ * so a server never decrypts web-entered keys with another server's master key.
+ */
+export function credentialReader(resolveSecret: SecretResolver): CredentialReader {
+  return (reference, signal) => read(reference, signal, resolveSecret);
+}
+
+async function read(reference: string, signal?: AbortSignal, resolveSecret?: SecretResolver): Promise<string> {
   checkCancelled(signal);
   if (environmentPattern.test(reference)) {
     const value = process.env[reference.slice('env:'.length)];
@@ -55,7 +69,7 @@ export async function readCredential(reference: string, signal?: AbortSignal): P
   }
   if (secretPattern.test(reference)) {
     let value: string | undefined;
-    try { value = secretResolver?.(reference.slice('secret:'.length)); }
+    try { value = resolveSecret?.(reference.slice('secret:'.length)); }
     catch { throw new CredentialError('无法解密已保存的密钥。请检查数据目录的主密钥。'); }
     if (!value) throw new CredentialError('此连接还没有保存密钥。请在连接设置中填写。');
     return value;

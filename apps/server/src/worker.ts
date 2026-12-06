@@ -4,7 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { Scheduler, Execution, Failure } from '@concordia/core/workflow';
 import { actionTools, type PlatformAction } from '@concordia/protocol';
 import { workflowSpecSchema, type WorkflowSpec } from '@concordia/protocol/workflow';
-import { createModelProvider } from '@concordia/providers';
+import { createModelProvider, type CredentialReader } from '@concordia/providers';
 import {
   CliAgentRuntime,
   CliDiagnosticError,
@@ -77,6 +77,7 @@ export class Worker {
     private workspace: string,
     readonly requests: PlanningRequests,
     private origin: () => string,
+    private readCredential: CredentialReader,
   ) {
     // Board and catalog have separate SQLite files. A crash between the two
     // commits leaves an identifiable, unissued reservation in the catalog.
@@ -137,7 +138,7 @@ export class Worker {
     return meterProvider(
       this.db,
       this.budgetScope(job),
-      createModelProvider(providerConfig(binding.connection, binding.model)),
+      createModelProvider(providerConfig(binding.connection, binding.model), this.readCredential),
     );
   }
   async dispatch(id: string, action: PlatformAction, deliveryId?: string): Promise<unknown> {

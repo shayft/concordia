@@ -4,7 +4,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import type { Scheduler } from '@concordia/core/workflow';
 import { memberSchema, type Connection, type Member } from '@concordia/protocol/connections';
-import { readCredential } from '@concordia/providers';
+import type { CredentialReader } from '@concordia/providers';
 import { CliDiagnosticError, inspectCli } from '@concordia/runtimes';
 import { workflowSpecSchema, type WorkflowSpec } from '@concordia/protocol/workflow';
 import { getCatalog } from './connections.ts';
@@ -101,7 +101,7 @@ export function plannerResources(db: DatabaseSync, hasSecret: SecretPresence = (
  * Check every connection a plan will use before anything starts: keys resolve, CLIs are installed
  * and logged in. Each problem is phrased as what the user should do.
  */
-export async function connectionReadiness(db: DatabaseSync, ids: string[], hasSecret: SecretPresence, signal?: AbortSignal) {
+export async function connectionReadiness(db: DatabaseSync, ids: string[], hasSecret: SecretPresence, readCredential: CredentialReader, signal?: AbortSignal) {
   const catalog = getCatalog(db);
   return Promise.all([...new Set(ids)].map(async (id) => {
     const connection = catalog.connections.find(c => c.id === id);
@@ -224,6 +224,7 @@ interface Context {
   checkedSpec: (raw: unknown) => WorkflowSpec;
   rejected: (reply: FastifyReply, error: unknown) => unknown;
   secrets?: SecretStore;
+  readCredential: CredentialReader;
 }
 
 /**
@@ -273,7 +274,7 @@ export function editedDraft(db: DatabaseSync, stored: AutoplanDraft, edited: { t
   return { ...stored, team, spec };
 }
 
-export function serveAutoplan(app: FastifyInstance, { db, current, assertRecovered, checkedSpec, rejected, secrets }: Context) {
+export function serveAutoplan(app: FastifyInstance, { db, current, assertRecovered, checkedSpec, rejected, secrets, readCredential }: Context) {
   const hasSecret = (id: string) => Boolean(secrets?.hints()[id]);
   function route<T>(method: 'get' | 'post', url: string, handler: (body: unknown, params: Record<string, string>) => T | Promise<T>) {
     app[method]<{ Params: Record<string, string> }>(url, async (req, reply) => {
@@ -330,7 +331,7 @@ export function serveAutoplan(app: FastifyInstance, { db, current, assertRecover
   /** Live check of every connection the (possibly edited) plan uses; nothing is sent to a model. */
   route('post', '/api/autoplan/:id/readiness', async (body) => {
     const input = z.strictObject({ connections: z.array(z.string().min(1).max(128)).min(1).max(16) }).parse(body);
-    return connectionReadiness(db, input.connections, hasSecret, AbortSignal.timeout(60_000));
+    return connectionReadiness(db, input.connections, hasSecret, readCredential, AbortSignal.timeout(60_000));
   });
 
   route('post', '/api/autoplan/:id/cancel', (_, params) => current().worker.cancelPlanning(params.id));
@@ -343,7 +344,7 @@ export function serveAutoplan(app: FastifyInstance, { db, current, assertRecover
     const stored = storedDraft(params.id);
     const draft = input.draft ? editedDraft(db, stored, input.draft) : stored;
     if (scheduler.plans().some(plan => plan.id === draft.spec.id)) throw new Error('这份方案已经开始执行');
-    const checks = await connectionReadiness(db, draft.team.map(member => member.connectionId), hasSecret, AbortSignal.timeout(60_000));
+    const checks = await connectionReadiness(db, draft.team.map(member => member.connectionId), hasSecret, readCredential, AbortSignal.timeout(60_000));
     const blocked = checks.filter(check => !check.ok);
     if (blocked.length) throw new Error('还不能开始：' + blocked.map(check => '「' + check.name + '」' + check.message).join('；'));
     if (worker.occupied() || scheduler.plans().some(plan => plan.id === draft.spec.id))

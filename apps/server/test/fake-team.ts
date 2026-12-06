@@ -10,8 +10,11 @@ type Client = { post(path: string, body: unknown): Promise<Response> };
  */
 export async function fakeGateway(options: { plan?: string; failTasks?: number } = {}) {
   const requests: string[] = [];
+  /** The Authorization header of every request, so a test can tell which key a server sent. */
+  const authorizations: (string | undefined)[] = [];
   let failures = options.failTasks ?? 0;
   const server = createServer(async (req, res) => {
+    authorizations.push(req.headers.authorization);
     if (req.method !== 'POST' || req.url !== '/v1/chat/completions') {
       res.writeHead(404).end();
       return;
@@ -53,6 +56,7 @@ export async function fakeGateway(options: { plan?: string; failTasks?: number }
   return {
     baseUrl: 'http://127.0.0.1:' + address.port + '/v1',
     requests,
+    authorizations,
     /** Reject the next `count` task requests with HTTP 400. Planning requests are never rejected. */
     failNext(count: number) { failures = count; },
     close: () => new Promise<void>(resolve => server.close(() => resolve())),

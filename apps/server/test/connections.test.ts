@@ -117,17 +117,16 @@ describe('连接、独立模型、岗位与额度池', () => {
 
   it('网页保存的 API Key 只返回提示，读取时解密；CLI 连接拒绝写入密钥', async () => {
     const store = new SecretStore(db, randomBytes(32));
-    const unregister = store.register();
-    try {
-      await post('connections', gateway);
-      expect(store.hints()).toEqual({});
-      store.set('gateway', 'sk-web-entered-0001');
-      expect(store.hints().gateway.hint).toBe('…0001');
-      expect(JSON.stringify(db.prepare('SELECT * FROM secrets').all())).not.toContain('sk-web-entered');
-      expect(store.get('gateway')).toBe('sk-web-entered-0001');
-      expect(() => new SecretStore(db, randomBytes(32)).get('gateway')).toThrow();
-      expect(() => store.set('gateway', 'has space')).toThrow('可见 ASCII');
-    } finally { unregister(); }
+    await post('connections', gateway);
+    expect(store.hints()).toEqual({});
+    store.set('gateway', 'sk-web-entered-0001');
+    expect(store.hints().gateway.hint).toBe('…0001');
+    expect(JSON.stringify(db.prepare('SELECT * FROM secrets').all())).not.toContain('sk-web-entered');
+    expect(store.get('gateway')).toBe('sk-web-entered-0001');
+    expect(await store.reader()('secret:gateway')).toBe('sk-web-entered-0001');
+    expect(() => new SecretStore(db, randomBytes(32)).get('gateway')).toThrow();
+    await expect(new SecretStore(db, randomBytes(32)).reader()('secret:gateway')).rejects.toThrow('无法解密');
+    expect(() => store.set('gateway', 'has space')).toThrow('可见 ASCII');
   });
 
   it('全局停止能取消健康检查；恢复未核对时不发送请求', async () => {

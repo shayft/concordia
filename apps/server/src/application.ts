@@ -59,8 +59,8 @@ export async function registerApplication(app: FastifyInstance, path: string) {
   app.addHook('onClose', async () => db.close());
   const masterKey = loadMasterKey(directory);
   const secrets = new SecretStore(db, masterKey);
-  const unregisterSecrets = secrets.register();
-  app.addHook('onClose', async () => unregisterSecrets());
+  // Bound to this data directory: another server in the same process has its own master key.
+  const readCredential = secrets.reader();
   const recovery = await startProcessRecovery(safeDataDirectory(directory, 'processes'));
   const assertRecovered = () => {
     if (recovery.report().unresolved.length)
@@ -88,7 +88,7 @@ export async function registerApplication(app: FastifyInstance, path: string) {
         const address = app.server.address();
         if (!address || typeof address === 'string') throw new Error('本地服务未监听');
         return 'http://127.0.0.1:' + address.port;
-      });
+      }, readCredential);
       scheduler.recover();
       reconcileApprovedExecutions(db, id, storage);
       // A user may have resumed a shared account from a different workspace.
@@ -153,6 +153,7 @@ export async function registerApplication(app: FastifyInstance, path: string) {
     isRunning: (f) => current.worker.editingBlocked(f),
     runningCount: (f) => current.worker.count(f),
     assertCanExecute: assertRecovered,
+    readCredential,
     secrets,
   });
   serveWorktrees(app, trees, assertRecovered, () =>
@@ -446,6 +447,7 @@ export async function registerApplication(app: FastifyInstance, path: string) {
     checkedSpec,
     rejected,
     secrets,
+    readCredential,
   });
   return { directory, masterKey };
 }

@@ -11,6 +11,18 @@ export async function browserSession(url: URL) {
   return browserTab(origin, cookie, proof);
 }
 
+/** The same client after a password login on a server-mode instance. */
+export async function serverSession(origin: string, password: string) {
+  const login = await fetch(origin + '/session', {
+    method: 'POST', headers: { origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ password }),
+  });
+  const cookie = login.headers.get('set-cookie')?.split(';')[0];
+  const proof = login.headers.get('x-concordia-session');
+  if (login.status !== 204 || !cookie || !proof) throw new Error('测试客户端未能登录');
+  return browserTab(origin, cookie, proof);
+}
+
 /** Another tab has the same origin storage and cookie jar, with independent request handlers. */
 function browserTab(origin: string, cookie: string, proof: string) {
   const headers = { cookie, origin, 'x-concordia-session': proof };

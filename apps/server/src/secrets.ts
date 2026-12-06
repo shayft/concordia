@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import { closeSync, constants, fstatSync, openSync, readSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { setSecretResolver } from '@concordia/providers';
+import { credentialReader, type CredentialReader } from '@concordia/providers';
 
 const keyFile = 'secret.key';
 
@@ -75,8 +75,8 @@ export class SecretStore {
       .map(row => [String(row.id), { hint: String(row.hint), updated: Number(row.updated) }]));
   }
 
-  register() {
-    setSecretResolver(id => this.get(id));
-    return () => setSecretResolver(undefined);
+  /** Reads credential references for this data directory only. Pass it to whatever calls a model. */
+  reader(): CredentialReader {
+    return credentialReader(id => this.get(id));
   }
 }
